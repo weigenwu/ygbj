@@ -17,6 +17,13 @@
     splitViewport: $("#splitViewport"),
     splitCountInput: $("#splitCountInput"),
     annotationMode: $("#annotationMode"),
+    channelPanel: $("#channelPanel"),
+    channelButtons: $$("[data-channel]"),
+    original: $("#channelOriginal"),
+    channelSources: $("#channelSources"),
+    channelStatus: $("#channelStatus"),
+    sourceDialog: $("#sourceDialog"),
+    sourceSelects: $$("#sourceForm select"),
     viewport: $("#viewport"),
     primaryBadge: $("#primaryBadge"),
     stage: $("#stage"),
@@ -66,6 +73,7 @@
     splitCount: 1,
     compareIndices: [-1, -1, -1],
     compareToken: 0,
+    channels: null,
     spacePan: false,
     toastTimer: null
   };
@@ -127,6 +135,28 @@
     return name.replace(/\.[^.]+$/, "");
   }
 
+  const channelNames = ["RED", "GREEN", "DAPI"];
+
+  function channelFile(name) {
+    const stem = baseName(name).toLowerCase();
+    const matches = [...stem.matchAll(/(?<![a-z])(red|green|blue|dapi|overlay|merged?)(?![a-z])/g)];
+    if (matches.length !== 1) return null;
+    const role = matches[0][0].toUpperCase();
+    const group = stem.slice(0, matches[0].index).replace(/[\s_.-]+$/, "") + "#"
+      + stem.slice(matches[0].index + role.length).replace(/^[\s_.-]+/, "");
+    return { group, index: channelNames.indexOf(role === "BLUE" ? "DAPI" : role) };
+  }
+
+  function autoSources(item) {
+    return channelNames.map((_, channel) => {
+      if (!item.channel) return "rgb";
+      const matches = state.items.filter(other => other.channel?.group === item.channel.group && other.channel.index === channel);
+      if (matches.length === 1) return String(state.items.indexOf(matches[0]));
+      if (item.channel.index === channel) return String(state.items.indexOf(item));
+      return item.channel.index === -1 ? "rgb" : "none";
+    });
+  }
+
   function clipboardFile(blob, index = 0) {
     const now = new Date();
     const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
@@ -177,6 +207,7 @@
         id: fileId(file),
         file,
         name: file.name,
+        channel: channelFile(file.name),
         markers: [],
         undo: [],
         redo: [],
@@ -194,8 +225,15 @@
     }
 
     renderImageList();
-    if (state.current === -1) openItem(0);
-    else {
+    if (state.current === -1) {
+      const group = state.items[0].channel?.group;
+      const inGroup = channel => state.items.find(item => item.channel?.group === group && item.channel?.index === channel);
+      const preferred = !state.pathology && group && (inGroup(-1) || inGroup(0));
+      openItem(preferred ? state.items.indexOf(preferred) : 0);
+    } else {
+      if (state.channels && !state.pathology && !currentItem().sources) {
+        displayChannels(state.channels.mask, autoSources(currentItem()));
+      }
       renderComparePanels();
       showToast(`已加入 ${additions.length} 张图片`);
     }
@@ -205,6 +243,8 @@
     if (index < 0 || index >= state.items.length || index === state.current && state.loadedId === currentItem()?.id) return;
 
     state.current = index;
+    state.loadedId = null;
+    state.channels = null;
     state.selectedId = null;
     state.interaction = null;
     renderImageList();
@@ -241,6 +281,7 @@
       el.overlay.setAttribute("height", item.height);
       el.loading.hidden = true;
       el.stage.hidden = false;
+      initChannels(item);
       el.currentMeta.textContent = `${item.width} × ${item.height} px · ${item.markers.length} 个标记`;
       requestAnimationFrame(fitToView);
       renderMarkers();
@@ -288,6 +329,127 @@
     const dimensions = { width: bitmap.width, height: bitmap.height };
     bitmap.close();
     return dimensions;
+  }
+
+  function initChannels(item) {
+    state.channels = {
+      sources: item.sources || autoSources(item),
+      original: null, planes: new Map(), mask: 0, shown: 0, request: 0, busy: false
+    };
+    if (!state.pathology && item.channel?.index >= 0) displayChannels(1 << item.channel.index);
+  }
+
+  function updateChannelControls(ready) {
+    const view = state.channels;
+    el.channelPanel.hidden = state.pathology;
+    el.original.disabled = el.channelSources.disabled = !ready;
+    el.original.setAttribute("aria-pressed", String(!view?.mask));
+    el.channelButtons.forEach((button, channel) => {
+      const source = view?.sources[channel];
+      button.disabled = !ready;
+      button.setAttribute("aria-pressed", String(Boolean(view?.mask & (1 << channel))));
+      button.title = source === "rgb" ? "从当前图提取 " + "RGB"[channel] + " 分量"
+        : state.items[source]?.name || "请在通道来源中选择图片";
+    });
+    el.channelStatus.textContent = view?.busy ? "正在叠加…" : view?.mask
+      ? ["红", "绿", "蓝"].filter((_, i) => view.mask & (1 << i)).join(" + ")
+      : "可多选叠加";
+  }
+
+  function editSources() {
+    const item = currentItem();
+    $("#sourceImage").textContent = item.name + " · " + item.width + " × " + item.height;
+    el.sourceSelects.forEach((select, i) => {
+      select.replaceChildren(new Option("当前图的 " + "RGB"[i] + " 分量", "rgb"), new Option("未指定", "none"));
+      state.items.forEach((other, index) => select.add(new Option((index + 1) + " · " + other.name, String(index))));
+      select.value = state.channels.sources[i];
+    });
+    el.sourceDialog.showModal();
+  }
+
+  async function singlePlane(view, source, item) {
+    const file = state.items[source].file;
+    const canvas = document.createElement("canvas");
+    try {
+      let pixels = view.original;
+      if (file !== item.file) {
+        const { width, height } = await decodeToCanvas(file, canvas);
+        if (state.channels !== view) return;
+        if (width !== item.width || height !== item.height) {
+          throw new Error(file.name + " 为 " + width + " × " + height + "，与主图尺寸不同，请重新选择通道来源");
+        }
+        pixels = canvas.getContext("2d").getImageData(0, 0, width, height);
+      }
+      // Standalone files can be grayscale or already tinted. Keep one byte per pixel.
+      const plane = new Uint8Array(item.width * item.height);
+      const data = pixels.data;
+      for (let p = 0, j = 0; p < plane.length; p++, j += 4) {
+        plane[p] = Math.max(data[j], data[j + 1], data[j + 2]);
+      }
+      return plane;
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  }
+
+  async function displayChannels(mask, sources = state.channels.sources) {
+    const view = state.channels;
+    const item = currentItem();
+    if (!view || state.loadedId !== item.id) return;
+    const request = ++view.request;
+    const active = () => state.channels === view && view.request === request;
+    const context = el.canvas.getContext("2d");
+    view.mask = mask;
+    view.busy = true;
+    updateControls();
+    try {
+      if (!mask) {
+        if (view.original) context.putImageData(view.original, 0, 0);
+      } else {
+        view.original ??= context.getImageData(0, 0, item.width, item.height);
+        const planes = [];
+        for (let i = 0; i < 3; i++) {
+          if (!(mask & (1 << i))) continue;
+          const source = sources[i];
+          if (source === "none") throw new Error("请在“通道来源”中指定 " + channelNames[i] + " 图片");
+          if (source !== "rgb") {
+            if (!view.planes.has(source)) {
+              const pending = singlePlane(view, source, item);
+              view.planes.set(source, pending);
+              pending.catch(() => {
+                if (view.planes.get(source) === pending) view.planes.delete(source);
+              });
+            }
+            planes[i] = await view.planes.get(source);
+            if (!active()) return;
+          }
+        }
+        const output = context.createImageData(item.width, item.height);
+        const data = output.data;
+        const rgb = view.original.data;
+        for (let j = 0, p = 0; j < data.length; j += 4, p++) {
+          data[j] = mask & 1 ? planes[0]?.[p] ?? rgb[j] : 0;
+          data[j + 1] = mask & 2 ? planes[1]?.[p] ?? rgb[j + 1] : 0;
+          data[j + 2] = mask & 4 ? planes[2]?.[p] ?? rgb[j + 2] : 0;
+          data[j + 3] = 255;
+        }
+        context.putImageData(output, 0, 0);
+      }
+      view.sources = sources;
+      view.shown = mask;
+      for (const key of view.planes.keys()) if (!sources.includes(key)) view.planes.delete(key);
+      refreshCurrentComparisons();
+      return true;
+    } catch (error) {
+      if (!active()) return;
+      view.mask = view.shown;
+      showToast(error.message || "读取通道失败，请检查通道来源", true);
+    } finally {
+      if (active()) {
+        view.busy = false;
+        updateControls();
+      }
+    }
   }
 
   function nextCompareIndex(slot) {
@@ -687,6 +849,7 @@
   }
 
   function pointerDown(event) {
+    if (event.target.closest(".zoom-controls")) return;
     const item = currentItem();
     if (!item?.width || state.loadedId !== item.id || event.button > 1) return;
     el.viewport.focus({ preventScroll: true });
@@ -957,6 +1120,7 @@
   function updateControls() {
     const item = currentItem();
     const ready = Boolean(item?.width && state.loadedId === item.id);
+    updateChannelControls(ready);
     const { arrows, selected } = ready ? arrowSelection(item) : { arrows: [] };
     el.alignArrows.disabled = arrows.length < 2 || Boolean(state.interaction);
     el.alignHint.textContent = arrows.length < 2 ? "至少画 2 支" : selected ? "按选中箭头" : "按最后一支";
@@ -964,9 +1128,7 @@
     el.redo.disabled = !item?.redo.length;
     el.delete.disabled = !(ready && state.tool === "select" && state.selectedId !== null);
     el.clear.disabled = !item?.markers.length;
-    el.copy.disabled = !ready;
-    el.export.disabled = !ready;
-    el.exportNext.disabled = !ready;
+    el.copy.disabled = el.export.disabled = el.exportNext.disabled = !ready || state.channels.busy;
     if (ready) {
       const cicCount = item.markers.filter((marker) => marker.cic === true).length;
       el.currentMeta.textContent = `${item.width} × ${item.height} px · ${item.markers.length} 个标记`
@@ -1056,7 +1218,9 @@
 
   async function exportPng(advance = false) {
     const item = currentItem();
-    if (!item?.width || state.loadedId !== item.id) return;
+    if (!item?.width || state.loadedId !== item.id || state.channels.busy) return;
+    const mask = state.channels.shown;
+    const suffix = mask ? "_" + channelNames.filter((_, i) => mask & (1 << i)).join("-") : "";
     el.export.disabled = true;
     el.exportNext.disabled = true;
 
@@ -1065,7 +1229,7 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${baseName(item.name)}_${item.markers.some((marker) => marker.cic) || state.pathology ? "CIC标注" : "融合标注"}.png`;
+      link.download = `${baseName(item.name)}${suffix}_${item.markers.some((marker) => marker.cic) || state.pathology ? "CIC标注" : "融合标注"}.png`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       showToast(`已下载 ${link.download}`);
@@ -1078,6 +1242,7 @@
   }
 
   function handleKeyDown(event) {
+    if (el.sourceDialog.open) return;
     const tag = event.target.tagName;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
     const modifier = event.ctrlKey || event.metaKey;
@@ -1123,8 +1288,38 @@
   });
 
   el.pasteButton.addEventListener("click", pasteFromClipboard);
+  el.channelButtons.forEach((button, i) => button.addEventListener("click", () => {
+    if (state.channels.sources[i] === "none") {
+      editSources();
+      el.sourceSelects[i].focus();
+      return;
+    }
+    displayChannels(state.channels.mask ^ (1 << i));
+  }));
+  el.original.addEventListener("click", () => displayChannels(0));
+  el.channelSources.addEventListener("click", editSources);
+  $("#cancelSources").addEventListener("click", () => el.sourceDialog.close());
+  $("#autoSources").addEventListener("click", () => {
+    autoSources(currentItem()).forEach((source, i) => { el.sourceSelects[i].value = source; });
+  });
+  $("#sourceForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const item = currentItem();
+    const sources = el.sourceSelects.map(select => select.value);
+    const mask = sources.reduce((bits, source, i) => source === "none" ? bits & ~(1 << i) : bits, state.channels.mask);
+    el.sourceDialog.close();
+    if (await displayChannels(mask, sources)) {
+      const automatic = autoSources(item);
+      item.sources = sources.every((value, i) => value === automatic[i]) ? null : sources;
+    }
+  });
   el.annotationMode.addEventListener("change", () => {
     state.pathology = el.annotationMode.value === "cic";
+    if (state.channels && state.pathology) {
+      displayChannels(0);
+      state.channels.original = null;
+      state.channels.planes.clear();
+    }
     state.color = state.pathology ? "#d00000" : "#ffffff";
     state.items.forEach((item) => { item.template.circleRadius = null; });
     $$(".swatch").forEach((button) => button.classList.toggle("active", button.dataset.color === state.color));

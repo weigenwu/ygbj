@@ -82,7 +82,7 @@
         <div class="toolbar-divider" aria-hidden="true"></div>
 
         <fieldset class="color-fieldset">
-          <legend>颜色</legend>
+          <legend>标记颜色</legend>
           <div id="colorPicker" class="color-picker">
             <button class="swatch active" data-color="#ffffff" style="--swatch:#ffffff" aria-label="白色" title="白色"></button>
             <button class="swatch" data-color="#ffd84d" style="--swatch:#ffd84d" aria-label="黄色" title="黄色"></button>
@@ -130,6 +130,7 @@
         </div>
       </div>
 
+      <div class="work-area">
       <section id="splitViewport" class="split-viewport split-1" aria-label="分屏图片对照区域">
         <section id="viewport" class="viewport tool-arrow" tabindex="0" aria-label="主编辑屏">
           <div id="primaryBadge" class="primary-badge" hidden>屏 1 · 编辑中</div>
@@ -143,7 +144,7 @@
               <span class="demo-arrow">➜</span>
             </div>
             <h2>先添加一张荧光图或病理图</h2>
-            <p>选择文件，或从 PowerPoint 复制图片后按 Ctrl/⌘+V；再点击融合位置连续标记。</p>
+            <p>可粘贴 PPT 图片，也可一起导入同一视野的 RED、GREEN、DAPI 和 OVERLAY，用通道按钮单看或叠加。</p>
             <label class="empty-upload" for="fileInput">选择图片</label>
           </div>
 
@@ -169,6 +170,24 @@
           <div id="canvasHint" class="canvas-hint">箭头：单击快速放置 · 沿箭头方向拖动</div>
         </section>
       </section>
+      <aside id="channelPanel" aria-label="主屏荧光通道">
+        <h2>荧光通道</h2>
+        <button id="channelOriginal" type="button" aria-pressed="true" title="恢复当前文件的原始画面" disabled>
+          <i aria-hidden="true"></i>原图
+        </button>
+        <button id="channelRed" type="button" data-channel="0" aria-pressed="false" disabled>
+          <i aria-hidden="true"></i>红色<small>RED</small>
+        </button>
+        <button id="channelGreen" type="button" data-channel="1" aria-pressed="false" disabled>
+          <i aria-hidden="true"></i>绿色<small>GREEN</small>
+        </button>
+        <button id="channelBlue" type="button" data-channel="2" aria-pressed="false" disabled>
+          <i aria-hidden="true"></i>蓝色<small>DAPI</small>
+        </button>
+        <span id="channelStatus" role="status">可多选叠加</span>
+        <button id="channelSources" type="button" aria-haspopup="dialog" disabled>通道来源</button>
+      </aside>
+      </div>
 
       <footer class="bottom-bar">
         <div class="image-info">
@@ -186,6 +205,21 @@
     </main>
   </div>
 
+  <dialog id="sourceDialog" aria-labelledby="sourceTitle">
+    <form id="sourceForm">
+      <h2 id="sourceTitle">通道来源</h2>
+      <p id="sourceImage"></p>
+      <p>选用当前图的 RGB 分量，或指定同一视野、已对齐且尺寸相同的单通道图。灰度图会按所选通道着色。</p>
+      <label>红色 · RED<select id="sourceRed"></select></label>
+      <label>绿色 · GREEN<select id="sourceGreen"></select></label>
+      <label>蓝色 · DAPI<select id="sourceBlue"></select></label>
+      <div>
+        <button type="button" id="autoSources">自动匹配</button>
+        <button type="button" id="cancelSources">取消</button>
+        <button type="submit" class="primary-action">应用</button>
+      </div>
+    </form>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
