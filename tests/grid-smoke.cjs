@@ -16,7 +16,8 @@ const { chromium } = require('playwright');
       canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
       return canvas.toDataURL().split(',')[1];
     });
-    await page.setInputFiles('#fileInput', { name: 'portrait.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    const file = name => ({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await page.setInputFiles('#fileInput', file('field_Overlay002_overlay.png'));
     await page.waitForFunction(() => document.querySelector('#zoomOutput').textContent === '100%');
     const toggle = page.locator('#gridToggle');
     const grid = page.locator('#overlay > #guideGrid');
@@ -41,11 +42,20 @@ const { chromium } = require('playwright');
       }, divisions);
       assert(aligned, 'Dashed square grid should match image coordinates and stay behind all markers');
     };
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
-    assert.equal(await grid.count(), 0);
-    await toggle.click();
     assert.equal(await page.inputValue('#gridSize'), '12');
     await checkGrid(12);
+    for (const channel of ['Red', 'Green', 'Original']) {
+      await page.click('#channel' + channel);
+      await page.waitForSelector('#copyButton:enabled');
+      await checkGrid(12);
+    }
+    await toggle.click();
+    assert.equal(await grid.count(), 0);
+    await page.setInputFiles('#fileInput', file('portrait.png'));
+    await page.locator('.image-item').filter({ hasText: 'portrait.png' }).click();
+    await page.waitForSelector('#copyButton:enabled');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await grid.count(), 0);
     for (const size of [6, 48, 24]) {
       await page.selectOption('#gridSize', String(size));
       await checkGrid(size);

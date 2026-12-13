@@ -816,8 +816,8 @@
     const px = 1 / state.scale;
     const grid = svgElement("g", { id: "guideGrid", fill: "none", "stroke-dasharray": `${5 * px} ${4 * px}` });
     grid.append(
-      svgElement("path", { d, stroke: "#000", "stroke-width": 2.4 * px, opacity: 0.42 }),
-      svgElement("path", { d, stroke: "#fff", "stroke-width": px, opacity: 0.56 })
+      svgElement("path", { d, stroke: "#000", "stroke-width": 2.5 * px, opacity: 0.5 }),
+      svgElement("path", { d, stroke: "#fff", "stroke-width": 1.15 * px, opacity: 0.68 })
     );
     el.overlay.append(grid);
   }
