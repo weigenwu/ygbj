@@ -137,19 +137,38 @@
 
   const channelNames = ["RED", "GREEN", "DAPI"];
 
-  function channelFile(name) {
-    const stem = baseName(name).toLowerCase();
+  function channelFile(file, lut) {
+    const stem = baseName(file.name).toLowerCase();
+    const folders = file.webkitRelativePath.toLowerCase().split("/").slice(0, -1);
+    const roleFolder = folders.at(-1);
+    const inChannel = /^(red|green|dapi|blue|overlay)$/.test(roleFolder);
+    if (inChannel) folders.pop();
+    const prefix = folders.join("/") + "/";
+    const leica = stem.match(/^(.*overlay\d+)_(?:overlay|ch(\d+)_sv)$/);
+    if (leica) {
+      const group = prefix + leica[1];
+      if (!leica[2]) return { group, index: -1, leica: true };
+      const color = lut.get(group + ":" + Number(leica[2]));
+      const role = inChannel ? (roleFolder === "blue" ? "dapi" : roleFolder) : color;
+      if (!role || role === "overlay" || (color && color !== role)) return null;
+      return { group, index: channelNames.indexOf(role.toUpperCase()) };
+    }
     const matches = [...stem.matchAll(/(?<![a-z])(red|green|blue|dapi|overlay|merged?)(?![a-z])/g)];
+    if (inChannel && !matches.length) {
+      return { group: prefix + stem, index: channelNames.indexOf(roleFolder === "blue" ? "DAPI" : roleFolder.toUpperCase()) };
+    }
     if (matches.length !== 1) return null;
     const role = matches[0][0].toUpperCase();
     const group = stem.slice(0, matches[0].index).replace(/[\s_.-]+$/, "") + "#"
       + stem.slice(matches[0].index + role.length).replace(/^[\s_.-]+/, "");
-    return { group, index: channelNames.indexOf(role === "BLUE" ? "DAPI" : role) };
+    return { group: prefix + group, index: channelNames.indexOf(role === "BLUE" ? "DAPI" : role) };
   }
 
   function autoSources(item) {
     return channelNames.map((_, channel) => {
       if (!item.channel) return "rgb";
+      // Leica exports can have different scale-bar labels baked into the separate files.
+      if (item.channel.leica) return item.channel.available?.[channel] === false ? "none" : "rgb";
       const matches = state.items.filter(other => other.channel?.group === item.channel.group && other.channel.index === channel);
       if (matches.length === 1) return String(state.items.indexOf(matches[0]));
       if (item.channel.index === channel) return String(state.items.indexOf(item));
@@ -198,16 +217,32 @@
 
   function addFiles(fileList) {
     const existing = new Set(state.items.map((item) => item.id));
+    const lut = new Map();
+    for (const file of fileList) {
+      const key = file.webkitRelativePath.toLowerCase().match(/^(.*)\/metadata\/(.*overlay\d+)_ch(\d+)_lut_(red|green|blue)\.png$/);
+      if (key) lut.set(key[1] + "/" + key[2] + ":" + Number(key[3]), key[4] === "blue" ? "dapi" : key[4]);
+    }
     const additions = [...fileList]
-      .filter((file) => SUPPORTED.test(file.name) && !existing.has(fileId(file)))
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }));
+      .filter((file) => SUPPORTED.test(file.name) && !existing.has(fileId(file)) && !/\/metadata\//i.test(file.webkitRelativePath))
+      .map(file => ({ file, channel: channelFile(file, lut) }))
+      .sort((a, b) => {
+        if (a.file.webkitRelativePath && !state.pathology) {
+          const order = Number(b.channel?.index === -1) - Number(a.channel?.index === -1);
+          if (order) return order;
+        }
+        return a.file.name.localeCompare(b.file.name, "zh-CN", { numeric: true });
+      });
 
-    for (const file of additions) {
+    for (const { file, channel } of additions) {
+      if (channel?.leica) {
+        const colors = [...lut].filter(([key]) => key.startsWith(channel.group + ":")).map(([, color]) => color);
+        if (colors.length) channel.available = channelNames.map(name => colors.includes(name.toLowerCase()));
+      }
       const item = {
         id: fileId(file),
         file,
         name: file.name,
-        channel: channelFile(file.name),
+        channel,
         markers: [],
         undo: [],
         redo: [],
@@ -348,6 +383,8 @@
       const source = view?.sources[channel];
       button.disabled = !ready;
       button.setAttribute("aria-pressed", String(Boolean(view?.mask & (1 << channel))));
+      button.classList.toggle("unassigned", source === "none");
+      button.querySelector("small").textContent = source === "none" ? "未指定" : channelNames[channel];
       button.title = source === "rgb" ? "从当前图提取 " + "RGB"[channel] + " 分量"
         : state.items[source]?.name || "请在通道来源中选择图片";
     });
@@ -361,7 +398,10 @@
     $("#sourceImage").textContent = item.name + " · " + item.width + " × " + item.height;
     el.sourceSelects.forEach((select, i) => {
       select.replaceChildren(new Option("当前图的 " + "RGB"[i] + " 分量", "rgb"), new Option("未指定", "none"));
-      state.items.forEach((other, index) => select.add(new Option((index + 1) + " · " + other.name, String(index))));
+      state.items.forEach((other, index) => {
+        const role = channelNames[other.channel?.index];
+        select.add(new Option((index + 1) + " · " + (role ? role + " · " : "") + other.name, String(index)));
+      });
       select.value = state.channels.sources[i];
     });
     el.sourceDialog.showModal();
@@ -382,9 +422,10 @@
       }
       // Standalone files can be grayscale or already tinted. Keep one byte per pixel.
       const plane = new Uint8Array(item.width * item.height);
+      const component = state.items[source].channel?.index;
       const data = pixels.data;
       for (let p = 0, j = 0; p < plane.length; p++, j += 4) {
-        plane[p] = Math.max(data[j], data[j + 1], data[j + 2]);
+        plane[p] = component >= 0 ? data[j + component] : Math.max(data[j], data[j + 1], data[j + 2]);
       }
       return plane;
     } finally {
@@ -607,6 +648,13 @@
         <span class="image-copy"><strong></strong><small>${formatBytes(item.file.size)}</small></span>
         <span class="marker-count" title="标记数量">${item.markers.length}</span>`;
       button.querySelector("strong").textContent = item.name;
+      button.title = item.file.webkitRelativePath || item.name;
+      if (item.channel) {
+        const role = channelNames[item.channel.index] || "OVERLAY";
+        const available = item.channel.available;
+        const detail = available ? ["红", "绿", "蓝"].filter((_, i) => available[i]).join(" + ") : formatBytes(item.file.size);
+        button.querySelector("small").textContent = role + " · " + detail;
+      }
       button.addEventListener("click", () => openItem(index));
       el.imageList.append(button);
     });
@@ -621,10 +669,12 @@
     const item = currentItem();
     if (!item?.width || state.loadedId !== item.id) return;
     const bounds = el.viewport.getBoundingClientRect();
-    state.fitScale = Math.min(1, (bounds.width - 52) / item.width, (bounds.height - 52) / item.height);
+    // Keep the slide's bottom edge and scale bar above the zoom controls.
+    const usableHeight = bounds.height - 34;
+    state.fitScale = Math.min(1, (bounds.width - 52) / item.width, (usableHeight - 52) / item.height);
     state.scale = Math.max(0.02, state.fitScale);
     state.panX = (bounds.width - item.width * state.scale) / 2;
-    state.panY = (bounds.height - item.height * state.scale) / 2;
+    state.panY = (usableHeight - item.height * state.scale) / 2;
     applyTransform();
   }
 
@@ -1282,10 +1332,11 @@
     if (!ok) throw new Error("FusionMark geometry self-check failed");
   }
 
-  el.fileInput.addEventListener("change", (event) => {
+  $("#folderButton").addEventListener("click", () => $("#folderInput").click());
+  [el.fileInput, $("#folderInput")].forEach(input => input.addEventListener("change", (event) => {
     addFiles(event.target.files);
     event.target.value = "";
-  });
+  }));
 
   el.pasteButton.addEventListener("click", pasteFromClipboard);
   el.channelButtons.forEach((button, i) => button.addEventListener("click", () => {

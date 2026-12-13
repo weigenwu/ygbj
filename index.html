@@ -41,9 +41,14 @@
         </button>
       </div>
       <input id="fileInput" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,image/tiff,image/png,image/jpeg,image/webp" multiple hidden>
+      <input id="folderInput" type="file" webkitdirectory multiple hidden>
+      <button id="folderButton" class="upload-button" type="button" title="选择含 RED、GREEN、DAPI 子文件夹和合成图的目录">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3zM3 11h18"/></svg>
+        导入文件夹
+      </button>
 
       <div id="dropZone" class="drop-zone">
-        可拖入多张，或从 PPT 复制后按 Ctrl/⌘+V<br>
+        同一视野的通道图可整组导入<br>
         <small>支持 TIFF、PNG、JPG、WebP 与剪贴板图片</small>
       </div>
 

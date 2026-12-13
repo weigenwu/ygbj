@@ -92,6 +92,28 @@ const { chromium } = require('playwright');
     await expectPixel([193, 0, 0]);
     await page.click('#channelGreen');
     await expectPixel([193, 81, 0]);
+    await page.reload();
+    const sample = await png('sample.png', [20, 60, 90]);
+    await page.evaluate(data => {
+      const files = new DataTransfer();
+      for (const name of ['field_Overlay002_overlay.png', 'RED/field_Overlay002_ch01_SV.png',
+        'DAPI/field_Overlay002_ch00_SV.png', 'MetaData/field_Overlay002_ch0_LUT_Blue.png',
+        'MetaData/field_Overlay002_ch1_LUT_Red.png', 'MetaData/LeicaLogo.jpg']) {
+        const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name.split('/').pop(), {type: 'image/png'});
+        Object.defineProperty(file, 'webkitRelativePath', {value: 'group/' + name});
+        files.items.add(file);
+      }
+      const input = document.querySelector('#folderInput');
+      input.files = files.files;
+      input.dispatchEvent(new Event('change'));
+    }, sample.buffer.toString('base64'));
+    await expectPixel([20, 60, 90]);
+    assert.equal(await page.locator('.image-item').count(), 3);
+    assert.equal(await page.locator('#channelGreen small').textContent(), '未指定');
+    await page.locator('.image-item').filter({hasText: 'ch01_SV'}).click();
+    await expectPixel([20, 0, 0]);
+    await page.click('#channelBlue');
+    await expectPixel([20, 0, 90]);
     assert.deepEqual(errors, []);
     console.log('Channels passed (RGB, separate files, source selection, dimensions, zoom, marker, PNG, CIC)');
   } finally {

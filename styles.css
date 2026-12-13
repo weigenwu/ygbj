@@ -164,6 +164,8 @@ button { color: inherit; }
   background: #152a30;
   color: #b9e8f1;
 }
+#folderButton { min-height: 34px; background: var(--panel-2); color: #c6ddda; border-color: #34494a; font-weight: 500; }
+#folderButton:hover { border-color: var(--accent); }
 
 .upload-button:hover, .empty-upload:hover { border-color: var(--accent); background: #193e2e; }
 .paste-button:hover { border-color: var(--cyan); background: #19343c; }
@@ -426,6 +428,7 @@ button:disabled { opacity: .32; cursor: not-allowed; }
 }
 #channelPanel button[aria-pressed="true"] small { color: inherit; }
 #channelPanel button:disabled { opacity: .65; }
+#channelPanel button.unassigned { border-style: dashed; opacity: .6; }
 #channelPanel button:hover:enabled { border-color: var(--ink); }
 #channelStatus { color: var(--muted); font-size: 11px; text-align: center; line-height: 1.5; }
 #channelPanel #channelSources { font-weight: 400; font-size: 11px; }
@@ -744,9 +747,12 @@ button:disabled { opacity: .32; cursor: not-allowed; }
   .topbar { height: 56px; padding: 0 13px; }
   .privacy-badge { padding: 6px 8px; font-size: 10px; }
   .app-shell { height: auto; min-height: calc(100vh - 56px); grid-template-columns: 1fr; grid-template-rows: auto minmax(620px, 1fr); }
-  .sidebar { height: 154px; display: grid; grid-template-columns: 1fr 150px; grid-template-rows: auto 44px; border-right: 0; border-bottom: 1px solid var(--line); padding: 12px; }
+  .sidebar { height: 154px; display: grid; grid-template-columns: minmax(0,1fr) 164px; grid-template-rows: auto 44px; border-right: 0; border-bottom: 1px solid var(--line); padding: 12px; }
   .sidebar-heading { grid-column: 1; }
   .source-actions { grid-column: 2; grid-row: 1; }
+  #folderButton { grid-row: 1; grid-column: 2; align-self: end; min-height: 28px; font-size: 11px; }
+  .source-actions { align-self: start; }
+  .source-actions > * { min-height: 30px; }
   .source-actions > * { min-width: 0; padding-inline: 2px; font-size: 10px; gap: 3px; white-space: nowrap; }
   .drop-zone, .sidebar-note { display: none; }
   .image-list { grid-column: 1 / -1; grid-row: 2; flex-direction: row; overflow-x: auto; }
@@ -762,7 +768,7 @@ button:disabled { opacity: .32; cursor: not-allowed; }
 @media (max-width: 520px) {
   .app-shell { grid-template-rows: auto auto; }
   .editor { grid-template-rows: auto minmax(445px, 1fr) auto; }
-  .sidebar { height: 132px; }
+  .sidebar { height: 145px; gap: 8px; }
   .empty-state { top: 44%; }
   .empty-state h2 { font-size: 17px; }
   .empty-state p { font-size: 12px; margin-bottom: 12px; }
