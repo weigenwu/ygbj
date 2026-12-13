@@ -102,6 +102,14 @@
           <input id="strokeInput" type="range" min="1" max="10" value="5">
         </label>
 
+        <button id="alignArrowsButton" type="button" aria-label="统一箭头" aria-describedby="alignHint"
+          title="统一当前图的箭头长度、方向和线宽，保留箭尖位置和颜色。可先用选择工具指定样板。" disabled>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 7l10 10M6 17h6v-6M8 2l10 10M12 12h6V6"/>
+          </svg>
+          <span>统一箭头<small id="alignHint">至少画 2 支</small></span>
+        </button>
+
         <label class="split-field">
           <span>分屏对照</span>
           <select id="splitCountInput" aria-label="选择分屏数量">

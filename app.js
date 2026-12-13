@@ -31,6 +31,8 @@
     sizeOutput: $("#sizeOutput"),
     strokeInput: $("#strokeInput"),
     strokeOutput: $("#strokeOutput"),
+    alignArrows: $("#alignArrowsButton"),
+    alignHint: $("#alignHint"),
     undo: $("#undoButton"),
     redo: $("#redoButton"),
     delete: $("#deleteButton"),
@@ -774,8 +776,9 @@
         marker.cx = clamp(interaction.original.cx + dx, 0, item.width);
         marker.cy = clamp(interaction.original.cy + dy, 0, item.height);
       } else {
-        const limitedX = clamp(dx, -Math.min(interaction.original.x1, interaction.original.x2), item.width - Math.max(interaction.original.x1, interaction.original.x2));
-        const limitedY = clamp(dy, -Math.min(interaction.original.y1, interaction.original.y2), item.height - Math.max(interaction.original.y1, interaction.original.y2));
+        // A calibrated tail can lie beyond the image. Keep the target under the pointer.
+        const limitedX = clamp(dx, -interaction.original.x2, item.width - interaction.original.x2);
+        const limitedY = clamp(dy, -interaction.original.y2, item.height - interaction.original.y2);
         marker.x1 = interaction.original.x1 + limitedX;
         marker.y1 = interaction.original.y1 + limitedY;
         marker.x2 = interaction.original.x2 + limitedX;
@@ -897,6 +900,47 @@
     refreshCurrentComparisons();
   }
 
+  function arrowSelection(item) {
+    const arrows = item.markers.filter((marker) => marker.type === "arrow");
+    const selected = state.tool === "select" && arrows.find((arrow) => arrow.id === state.selectedId);
+    return { arrows, selected };
+  }
+
+  function alignArrows() {
+    const item = currentItem();
+    if (!item || state.loadedId !== item.id || state.interaction) return;
+    const { arrows, selected } = arrowSelection(item);
+    if (arrows.length < 2) return;
+    const sample = selected || arrows.at(-1);
+    const dx = sample.x1 - sample.x2;
+    const dy = sample.y1 - sample.y2;
+    if (Math.hypot(dx, dy) < 0.001) {
+      showToast("样板箭头太短，请用“选择”工具指定另一支箭头", true);
+      return;
+    }
+
+    // Keep each target fixed. The SVG and exported canvas clip the same tail at the image edge.
+    let clipped = 0;
+    let before = null;
+    for (const arrow of arrows) {
+      const x = arrow.x2 + dx;
+      const y = arrow.y2 + dy;
+      if (!insideImage({ x, y }, item)) clipped++;
+      if (Math.abs(arrow.x1 - x) < 1e-6 && Math.abs(arrow.y1 - y) < 1e-6 && arrow.lineWidth === sample.lineWidth) continue;
+      before ??= cloneMarkers(item.markers);
+      arrow.x1 = x;
+      arrow.y1 = y;
+      arrow.lineWidth = sample.lineWidth;
+    }
+    if (before) {
+      pushUndo(item, before);
+      persist(item);
+      refreshAfterEdit();
+    }
+    const message = before ? `已统一 ${arrows.length} 支箭头` : "箭头的大小和方向已一致";
+    showToast(message + (clipped ? `，其中 ${clipped} 支箭尾超出图框` : ""));
+  }
+
   function updateSelectedStyle(change) {
     const item = currentItem();
     if (state.tool !== "select" || state.selectedId === null || !item) return;
@@ -913,6 +957,9 @@
   function updateControls() {
     const item = currentItem();
     const ready = Boolean(item?.width && state.loadedId === item.id);
+    const { arrows, selected } = ready ? arrowSelection(item) : { arrows: [] };
+    el.alignArrows.disabled = arrows.length < 2 || Boolean(state.interaction);
+    el.alignHint.textContent = arrows.length < 2 ? "至少画 2 支" : selected ? "按选中箭头" : "按最后一支";
     el.undo.disabled = !item?.undo.length;
     el.redo.disabled = !item?.redo.length;
     el.delete.disabled = !(ready && state.tool === "select" && state.selectedId !== null);
@@ -1145,6 +1192,7 @@
   }, { passive: false });
 
   el.undo.addEventListener("click", undo);
+  el.alignArrows.addEventListener("click", alignArrows);
   el.redo.addEventListener("click", redo);
   el.delete.addEventListener("click", deleteSelected);
   el.clear.addEventListener("click", clearMarkers);
