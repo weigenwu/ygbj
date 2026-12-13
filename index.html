@@ -6,10 +6,10 @@
   <meta name="description" content="在浏览器中为荧光显微图快速添加箭头和圆圈标记，图片仅在本机处理。">
   <title>FusionMark · 荧光与病理图标注</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=counts1">
+  <link rel="stylesheet" href="styles.css?v=grid-strength1">
   <script src="vendor/pako.min.js" defer></script>
   <script src="vendor/UTIF.js" defer></script>
-  <script src="app.js?v=counts1" defer></script>
+  <script src="app.js?v=grid-strength1" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -157,6 +157,10 @@
             <canvas id="imageCanvas"></canvas>
             <svg id="overlay" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
           </div>
+          <div id="gridNumbers" aria-hidden="true" hidden>
+            <div></div>
+            <div></div>
+          </div>
 
           <div id="loading" class="loading" hidden role="status">
             <span class="spinner" aria-hidden="true"></span>
@@ -173,12 +177,20 @@
                 </svg>
                 虚线网格
               </button>
-              <select id="gridSize" aria-label="网格长边格数" title="沿图片长边等分，保持方格">
+              <select id="gridSize" aria-label="网格列数" title="按列数均分图片宽度，保持方格">
                 <option value="6">6 格</option>
                 <option value="12" selected>12 格</option>
                 <option value="24">24 格</option>
                 <option value="48">48 格</option>
               </select>
+              <label class="grid-number-option" title="在图片上沿和下沿显示对应的列号">
+                <input id="showGridNumbers" type="checkbox" checked>列号
+              </label>
+              <label class="grid-strength" title="向左调淡，向右加深。100% 为原来的强度">
+                强度
+                <input id="gridStrength" type="range" min="5" max="100" step="5" value="40" aria-label="虚线网格强度">
+                <output id="gridStrengthValue" for="gridStrength">40%</output>
+              </label>
             </div>
             <button id="zoomOutButton" title="缩小" aria-label="缩小">−</button>
             <button id="fitButton" title="适应窗口 (0)" aria-label="适应窗口">适应</button>

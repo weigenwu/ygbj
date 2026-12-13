@@ -6,6 +6,7 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SUPPORTED = /\.(tif|tiff|png|jpe?g|webp)$/i;
   const STORAGE_PREFIX = "fusionmark:v1:";
+  const GRID_SETTINGS_KEY = "fusionmark:gridSettings";
   const HISTORY_LIMIT = 60;
 
   const el = {
@@ -51,6 +52,11 @@
     exportNext: $("#exportNextButton"),
     gridToggle: $("#gridToggle"),
     gridSize: $("#gridSize"),
+    gridStrength: $("#gridStrength"),
+    gridStrengthValue: $("#gridStrengthValue"),
+    showGridNumbers: $("#showGridNumbers"),
+    gridNumbers: $("#gridNumbers"),
+    zoomControls: $(".zoom-controls"),
     zoomIn: $("#zoomInButton"),
     zoomOut: $("#zoomOutButton"),
     fit: $("#fitButton"),
@@ -294,6 +300,7 @@
     el.empty.hidden = true;
     el.loading.hidden = false;
     el.stage.hidden = true;
+    el.gridNumbers.hidden = true;
     el.currentName.textContent = item.name;
     el.currentMeta.textContent = "正在读取图片…";
 
@@ -676,12 +683,13 @@
     const item = currentItem();
     if (!item?.width || state.loadedId !== item.id) return;
     const bounds = el.viewport.getBoundingClientRect();
-    // Keep the slide's bottom edge and scale bar above the zoom controls.
-    const usableHeight = bounds.height - 34;
+    // Reserve space for the two number rows outside the image.
+    const top = gridTop();
+    const usableHeight = el.zoomControls.offsetTop - top;
     state.fitScale = Math.min(1, (bounds.width - 52) / item.width, (usableHeight - 52) / item.height);
     state.scale = Math.max(0.02, state.fitScale);
     state.panX = (bounds.width - item.width * state.scale) / 2;
-    state.panY = (usableHeight - item.height * state.scale) / 2;
+    state.panY = top + (usableHeight - item.height * state.scale) / 2;
     applyTransform();
   }
 
@@ -689,6 +697,7 @@
     el.stage.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.scale})`;
     el.zoomOutput.value = `${Math.round(state.scale * 100)}%`;
     el.zoomOutput.textContent = `${Math.round(state.scale * 100)}%`;
+    updateGridNumbers();
     renderMarkers();
   }
 
@@ -805,18 +814,64 @@
 
   function setGridVisible(visible) {
     el.gridToggle.setAttribute("aria-pressed", String(visible));
+    updateGridNumbers();
     renderMarkers();
+  }
+
+  function gridTop() {
+    return el.primaryBadge.hidden ? 0 : el.primaryBadge.offsetTop + el.primaryBadge.offsetHeight;
+  }
+
+  function updateGridNumbers() {
+    const item = currentItem();
+    const labels = el.gridNumbers;
+    labels.hidden = !item || state.loadedId !== item.id || !el.showGridNumbers.checked
+      || el.gridToggle.getAttribute("aria-pressed") !== "true";
+    if (labels.hidden) return;
+    const columns = Number(el.gridSize.value);
+    const width = item.width * state.scale;
+    const gap = width / columns;
+    // Pin the rows to the visible edges when zoomed. Keep original column indices.
+    const top = Math.max(gridTop(), state.panY - 23);
+    const bottom = Math.min(el.zoomControls.offsetTop - 2, state.panY + item.height * state.scale + 23);
+    if (bottom - top < 40) {
+      labels.hidden = true;
+      return;
+    }
+    labels.style.left = state.panX + "px";
+    labels.style.width = width + "px";
+    labels.style.top = top + "px";
+    labels.style.height = bottom - top + "px";
+    labels.style.fontSize = gap < 18 ? "10px" : "12px";
+    const stride = Math.max(1, Math.ceil((columns < 10 ? 8 : 14) / gap));
+    const layout = columns + ":" + stride;
+    if (labels.dataset.layout === layout) return;
+    labels.dataset.layout = layout;
+    labels.style.setProperty("--columns", columns);
+    const row = document.createElement("div");
+    for (let i = 1; i <= columns; i += stride) {
+      const number = document.createElement("span");
+      number.style.gridColumn = i;
+      number.textContent = i;
+      row.append(number);
+    }
+    labels.replaceChildren(row, row.cloneNode(true));
+  }
+
+  function applyGridStrength() {
+    const percent = el.gridStrength.valueAsNumber;
+    el.gridStrengthValue.value = percent + "%";
+    el.gridStrength.setAttribute("aria-valuetext", percent + "%");
+    el.overlay.style.setProperty("--grid-strength", percent / 100);
   }
 
   function renderGrid({ width, height }) {
     const divisions = Number(el.gridSize.value);
-    const step = Math.max(width, height) / divisions;
+    const step = width / divisions;
     let d = "";
-    for (let i = 1; i < divisions; i++) {
-      const p = i * step;
-      if (p < width) d += `M${p} 0V${height}`;
-      if (p < height) d += `M0 ${p}H${width}`;
-    }
+    for (let col = 1; col < divisions; col++) d += `M${col * step} 0V${height}`;
+    const rows = Math.ceil(height * divisions / width);
+    for (let row = 1; row < rows; row++) d += `M0 ${row * step}H${width}`;
     // Anchor lines to image pixels, but keep dash lengths and strokes in screen pixels.
     const px = 1 / state.scale;
     const grid = svgElement("g", { id: "guideGrid", fill: "none", "stroke-dasharray": `${5 * px} ${4 * px}` });
@@ -1329,7 +1384,7 @@
     if (el.sourceDialog.open) return;
     const tag = event.target.tagName;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)
-        && !(event.target === el.gridSize && event.key.toLowerCase() === "g")) return;
+        && !(event.target.closest(".grid-controls") && event.key.toLowerCase() === "g")) return;
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -1464,6 +1519,29 @@
 
   el.gridToggle.addEventListener("click", () => setGridVisible(el.gridToggle.getAttribute("aria-pressed") !== "true"));
   el.gridSize.addEventListener("change", () => setGridVisible(true));
+  try {
+    const saved = JSON.parse(localStorage.getItem(GRID_SETTINGS_KEY));
+    if (saved?.strength >= 5 && saved.strength <= 100) el.gridStrength.value = saved.strength;
+    if (typeof saved?.numbers === "boolean") el.showGridNumbers.checked = saved.numbers;
+  } catch { /* Keep the default when browser storage is unavailable. */ }
+  applyGridStrength();
+  el.gridStrength.addEventListener("input", () => {
+    applyGridStrength();
+    if (el.gridToggle.getAttribute("aria-pressed") !== "true") setGridVisible(true);
+  });
+  function saveGridSettings() {
+    try {
+      localStorage.setItem(GRID_SETTINGS_KEY, JSON.stringify({
+        strength: el.gridStrength.valueAsNumber, numbers: el.showGridNumbers.checked
+      }));
+    } catch { /* The controls still work for this session. */ }
+  }
+  el.gridStrength.addEventListener("change", saveGridSettings);
+  el.showGridNumbers.addEventListener("change", () => {
+    if (el.showGridNumbers.checked && el.gridToggle.getAttribute("aria-pressed") !== "true") setGridVisible(true);
+    else updateGridNumbers();
+    saveGridSettings();
+  });
   el.viewport.addEventListener("pointerdown", pointerDown);
   el.viewport.addEventListener("pointermove", pointerMove);
   el.viewport.addEventListener("pointerup", pointerUp);

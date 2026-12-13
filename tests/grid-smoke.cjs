@@ -21,6 +21,33 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => document.querySelector('#zoomOutput').textContent === '100%');
     const toggle = page.locator('#gridToggle');
     const grid = page.locator('#overlay > #guideGrid');
+    const labels = page.locator('#gridNumbers');
+    const numberToggle = page.locator('#showGridNumbers');
+    const checkNumbers = async columns => {
+      assert(await labels.isVisible());
+      const rows = await page.evaluate(() => {
+        const box = document.querySelector('#imageCanvas').getBoundingClientRect();
+        return Array.from(document.querySelectorAll('#gridNumbers > div'), row =>
+          Array.from(row.children, label => {
+            const rect = label.getBoundingClientRect();
+            return [Number(label.textContent), (rect.left + rect.width / 2 - box.left) / box.width];
+          }));
+      });
+      assert.equal(rows.length, 2);
+      assert.deepEqual(rows[0], rows[1]);
+      assert.equal(rows[0].length, columns);
+      rows[0].forEach(([label, center], i) => {
+        assert.equal(label, i + 1);
+        assert(Math.abs(center - (i + 0.5) / columns) < 0.001);
+      });
+    };
+    const strength = page.locator('#gridStrength');
+    assert.deepEqual(await strength.evaluate(s => [s.type, s.min, s.max, s.step]), ['range', '5', '100', '5']);
+    const checkStrength = async value => {
+      assert.equal(await strength.inputValue(), String(value));
+      assert.equal(await page.textContent('#gridStrengthValue'), value + '%');
+      assert.equal(await page.evaluate(() => Number(getComputedStyle(document.querySelector('#guideGrid')).opacity)), value / 100);
+    };
     const canvas = page.locator('#imageCanvas');
     const checkGrid = async divisions => {
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
@@ -31,7 +58,7 @@ const { chromium } = require('playwright');
         const [path, other] = group.querySelectorAll('path');
         const image = document.querySelector('#imageCanvas').getBoundingClientRect();
         const matrix = path.getScreenCTM();
-        const step = 576 / n;
+        const step = 384 / n;
         const context = new OffscreenCanvas(1, 1).getContext('2d');
         const lines = new Path2D(path.getAttribute('d'));
         return group === group.parentNode.firstElementChild
@@ -40,12 +67,22 @@ const { chromium } = require('playwright');
           && Math.abs(matrix.e - image.x) < 0.1 && Math.abs(matrix.f - image.y) < 0.1
           && Math.abs(matrix.a * 384 - image.width) < 0.1 && Math.abs(matrix.d * 576 - image.height) < 0.1
           && context.isPointInStroke(lines, step, step / 2) && context.isPointInStroke(lines, step / 2, step)
-          && Math.abs(path.getTotalLength() - ((n - 1) * 384 + (384 / step - 1) * 576)) < 0.1;
+          && Math.abs(path.getTotalLength() - ((n - 1) * 576 + (576 / step - 1) * 384)) < 0.1;
       }, divisions);
       assert(aligned, 'Dashed square grid should match image coordinates and stay behind all markers');
     };
     assert.equal(await page.inputValue('#gridSize'), '12');
     await checkGrid(12);
+    await checkNumbers(12);
+    await numberToggle.uncheck();
+    assert(await labels.isHidden());
+    await checkGrid(12);
+    await numberToggle.check();
+    await checkNumbers(12);
+    await checkStrength(40);
+    await strength.press('ArrowLeft');
+    await checkStrength(35);
+    assert.equal(await page.textContent('#arrowCount'), '0');
     for (const channel of ['Red', 'Green', 'Original']) {
       await page.click('#channel' + channel);
       await page.waitForSelector('#copyButton:enabled');
@@ -53,6 +90,7 @@ const { chromium } = require('playwright');
     }
     await toggle.click();
     assert.equal(await grid.count(), 0);
+    assert(await labels.isHidden());
     await page.setInputFiles('#fileInput', file('portrait.png'));
     await page.locator('.image-item').filter({ hasText: 'portrait.png' }).click();
     await page.waitForSelector('#copyButton:enabled');
@@ -61,17 +99,20 @@ const { chromium } = require('playwright');
     for (const size of [6, 48, 24]) {
       await page.selectOption('#gridSize', String(size));
       await checkGrid(size);
+      if (size === 6) await checkNumbers(6);
     }
     await page.focus('#gridSize');
     await page.keyboard.press('g');
     assert.equal(await grid.count(), 0);
     await page.keyboard.press('g');
     await checkGrid(24);
+    await checkStrength(35);
     assert(await page.isDisabled('#undoButton'));
     await page.click('#zoomInButton');
     const box = await canvas.boundingBox();
     assert(box.width > 384);
     await checkGrid(24);
+    await checkStrength(35);
     await page.click('[data-tool="pan"]');
     await page.mouse.move(box.x + 100, box.y + 100);
     await page.mouse.down();
@@ -79,6 +120,7 @@ const { chromium } = require('playwright');
     await page.mouse.up();
     assert(Math.abs((await canvas.boundingBox()).x - box.x - 40) < 0.1);
     await checkGrid(24);
+    await checkNumbers(24);
     await page.selectOption('#annotationMode', 'cic');
     const { x, y, width, height } = await canvas.boundingBox();
     await page.mouse.click(x + width / 2, y + height / 2);
@@ -109,8 +151,17 @@ const { chromium } = require('playwright');
     assert.match(await page.textContent('#currentMeta'), /0 个标记.*CIC 手动圈选 0/);
     assert(await page.isDisabled('#undoButton'));
     assert(!withGrid.equals(await exportPng()), 'The exported PNG must include the CIC circle');
+    await numberToggle.uncheck();
+    await page.reload();
+    await page.setInputFiles('#fileInput', file('restored.png'));
+    await page.waitForSelector('#copyButton:enabled');
+    await checkStrength(35);
+    assert(await labels.isHidden());
+    assert(!(await numberToggle.isChecked()));
+    await numberToggle.check();
+    await checkNumbers(12);
     assert.deepEqual(errors, []);
-    console.log('Grid passed (density, zoom, pan, CIC, counting, undo, PNG)');
+    console.log('Grid passed (columns, labels, strength, reload, zoom, pan, CIC, counting, undo, PNG)');
   } finally {
     await browser.close();
   }
