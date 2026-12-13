@@ -468,6 +468,7 @@ button:disabled { opacity: .32; cursor: not-allowed; }
 }
 
 .viewport {
+  container-type: inline-size;
   touch-action: none;
   user-select: none;
 }
@@ -646,6 +647,39 @@ button:disabled { opacity: .32; cursor: not-allowed; }
 
 .zoom-controls button { min-width: 31px; height: 30px; padding: 0 7px; border: 0; background: transparent; font-size: 12px; }
 .zoom-controls output { min-width: 51px; padding: 0 7px; color: var(--muted); font-size: 10px; text-align: center; }
+
+.grid-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 6px;
+  border-right: 1px solid #344344;
+}
+#gridToggle { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+#gridToggle[aria-pressed="true"] { background: #173528; color: var(--accent); }
+#gridSize {
+  height: 26px;
+  padding: 0 3px;
+  border: 1px solid #344344;
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+@container (max-width: 650px) {
+  .canvas-hint { display: none; }
+}
+@container (max-width: 405px) {
+  .zoom-controls { right: 6px; bottom: 6px; gap: 1px; }
+  .zoom-controls button { padding-inline: 4px; }
+  .zoom-controls output { display: none; }
+}
+@container (max-width: 300px) {
+  .zoom-controls { height: auto; width: 156px; right: 50%; transform: translateX(50%); flex-wrap: wrap; justify-content: center; }
+  .grid-controls { border: 0; padding: 0; }
+}
 
 .canvas-hint {
   position: absolute;

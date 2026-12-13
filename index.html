@@ -164,7 +164,22 @@
             <small>大型 TIFF 可能需要几秒</small>
           </div>
 
-          <div class="zoom-controls" aria-label="缩放控制">
+          <div class="zoom-controls" role="group" aria-label="网格与缩放">
+            <div class="grid-controls">
+              <button id="gridToggle" type="button" aria-pressed="false" aria-keyshortcuts="G" title="显示或隐藏辅助网格 (G)，复制和下载时不显示">
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="15" height="15" rx="2"/>
+                  <path d="M9 2v14M2 9h14" stroke-dasharray="2 1.5"/>
+                </svg>
+                虚线网格
+              </button>
+              <select id="gridSize" aria-label="网格长边格数" title="沿图片长边等分，保持方格">
+                <option value="6">6 格</option>
+                <option value="12" selected>12 格</option>
+                <option value="24">24 格</option>
+                <option value="48">48 格</option>
+              </select>
+            </div>
             <button id="zoomOutButton" title="缩小" aria-label="缩小">−</button>
             <button id="fitButton" title="适应窗口 (0)" aria-label="适应窗口">适应</button>
             <button id="zoomInButton" title="放大" aria-label="放大">＋</button>

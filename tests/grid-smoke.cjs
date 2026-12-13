@@ -1,0 +1,105 @@
+const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
+const { chromium } = require('playwright');
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(process.env.FUSIONMARK_URL || 'http://127.0.0.1:8765/');
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 384;
+      canvas.height = 576;
+      canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL().split(',')[1];
+    });
+    await page.setInputFiles('#fileInput', { name: 'portrait.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await page.waitForFunction(() => document.querySelector('#zoomOutput').textContent === '100%');
+    const toggle = page.locator('#gridToggle');
+    const grid = page.locator('#overlay > #guideGrid');
+    const canvas = page.locator('#imageCanvas');
+    const checkGrid = async divisions => {
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+      assert.equal(await grid.locator('path').count(), 2);
+      const aligned = await grid.evaluate((group, n) => {
+        const [path, other] = group.querySelectorAll('path');
+        const image = document.querySelector('#imageCanvas').getBoundingClientRect();
+        const matrix = path.getScreenCTM();
+        const step = 576 / n;
+        const context = new OffscreenCanvas(1, 1).getContext('2d');
+        const lines = new Path2D(path.getAttribute('d'));
+        return group === group.parentNode.firstElementChild
+          && path.getAttribute('d') === other.getAttribute('d')
+          && getComputedStyle(path).strokeDasharray !== 'none'
+          && Math.abs(matrix.e - image.x) < 0.1 && Math.abs(matrix.f - image.y) < 0.1
+          && Math.abs(matrix.a * 384 - image.width) < 0.1 && Math.abs(matrix.d * 576 - image.height) < 0.1
+          && context.isPointInStroke(lines, step, step / 2) && context.isPointInStroke(lines, step / 2, step)
+          && Math.abs(path.getTotalLength() - ((n - 1) * 384 + (384 / step - 1) * 576)) < 0.1;
+      }, divisions);
+      assert(aligned, 'Dashed square grid should match image coordinates and stay behind all markers');
+    };
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await grid.count(), 0);
+    await toggle.click();
+    assert.equal(await page.inputValue('#gridSize'), '12');
+    await checkGrid(12);
+    for (const size of [6, 48, 24]) {
+      await page.selectOption('#gridSize', String(size));
+      await checkGrid(size);
+    }
+    await page.focus('#gridSize');
+    await page.keyboard.press('g');
+    assert.equal(await grid.count(), 0);
+    await page.keyboard.press('g');
+    await checkGrid(24);
+    assert(await page.isDisabled('#undoButton'));
+    await page.click('#zoomInButton');
+    const box = await canvas.boundingBox();
+    assert(box.width > 384);
+    await checkGrid(24);
+    await page.click('[data-tool="pan"]');
+    await page.mouse.move(box.x + 100, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 140, box.y + 120, { steps: 4 });
+    await page.mouse.up();
+    assert(Math.abs((await canvas.boundingBox()).x - box.x - 40) < 0.1);
+    await checkGrid(24);
+    await page.selectOption('#annotationMode', 'cic');
+    const { x, y, width, height } = await canvas.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await checkGrid(24);
+    assert.match(await page.textContent('#currentMeta'), /1 个标记.*CIC 手动圈选 1/);
+    const exportPng = async () => {
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#exportButton')]);
+      return readFile(await download.path());
+    };
+    const withGrid = await exportPng();
+    // Intercept the PNG sent to PowerPoint without modifying the system clipboard.
+    await page.evaluate(() => {
+      navigator.clipboard.write = async ([item]) => {
+        const blob = await item.getType('image/png');
+        window.copiedPng = Array.from(new Uint8Array(await blob.arrayBuffer()));
+      };
+    });
+    await page.click('#copyButton');
+    await page.waitForFunction(() => window.copiedPng);
+    assert(withGrid.equals(Buffer.from(await page.evaluate(() => window.copiedPng))));
+    await toggle.click();
+    assert.equal(await grid.count(), 0);
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert(withGrid.equals(await exportPng()), 'Grid visibility must not alter the exported PNG');
+    await toggle.click();
+    await page.click('#undoButton');
+    await checkGrid(24);
+    assert.match(await page.textContent('#currentMeta'), /0 个标记.*CIC 手动圈选 0/);
+    assert(await page.isDisabled('#undoButton'));
+    assert(!withGrid.equals(await exportPng()), 'The exported PNG must include the CIC circle');
+    assert.deepEqual(errors, []);
+    console.log('Grid passed (density, zoom, pan, CIC, counting, undo, PNG)');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

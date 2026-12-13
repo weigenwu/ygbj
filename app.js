@@ -47,6 +47,8 @@
     copy: $("#copyButton"),
     export: $("#exportButton"),
     exportNext: $("#exportNextButton"),
+    gridToggle: $("#gridToggle"),
+    gridSize: $("#gridSize"),
     zoomIn: $("#zoomInButton"),
     zoomOut: $("#zoomOutButton"),
     fit: $("#fitButton"),
@@ -796,10 +798,35 @@
     return node;
   }
 
+  function setGridVisible(visible) {
+    el.gridToggle.setAttribute("aria-pressed", String(visible));
+    renderMarkers();
+  }
+
+  function renderGrid({ width, height }) {
+    const divisions = Number(el.gridSize.value);
+    const step = Math.max(width, height) / divisions;
+    let d = "";
+    for (let i = 1; i < divisions; i++) {
+      const p = i * step;
+      if (p < width) d += `M${p} 0V${height}`;
+      if (p < height) d += `M0 ${p}H${width}`;
+    }
+    // Anchor lines to image pixels, but keep dash lengths and strokes in screen pixels.
+    const px = 1 / state.scale;
+    const grid = svgElement("g", { id: "guideGrid", fill: "none", "stroke-dasharray": `${5 * px} ${4 * px}` });
+    grid.append(
+      svgElement("path", { d, stroke: "#000", "stroke-width": 2.4 * px, opacity: 0.42 }),
+      svgElement("path", { d, stroke: "#fff", "stroke-width": px, opacity: 0.56 })
+    );
+    el.overlay.append(grid);
+  }
+
   function renderMarkers() {
     const item = currentItem();
     el.overlay.replaceChildren();
     if (!item?.width || state.loadedId !== item.id) return;
+    if (el.gridToggle.getAttribute("aria-pressed") === "true") renderGrid(item);
 
     for (const marker of item.markers) {
       const outline = Math.max(2, marker.lineWidth * 0.5);
@@ -1294,7 +1321,8 @@
   function handleKeyDown(event) {
     if (el.sourceDialog.open) return;
     const tag = event.target.tagName;
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)
+        && !(event.target === el.gridSize && event.key.toLowerCase() === "g")) return;
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -1317,6 +1345,7 @@
     if ({ v: "select", a: "arrow", c: "circle", h: "pan" }[key]) setTool({ v: "select", a: "arrow", c: "circle", h: "pan" }[key]);
     else if (key === "delete" || key === "backspace") { event.preventDefault(); deleteSelected(); }
     else if (key === "escape") { state.selectedId = null; renderMarkers(); updateControls(); }
+    else if (key === "g" && !event.repeat) el.gridToggle.click();
     else if (key === "0") fitToView();
     else if (key === "+" || key === "=") zoomAt(1.2);
     else if (key === "-") zoomAt(1 / 1.2);
@@ -1426,11 +1455,14 @@
     updateSelectedStyle((marker, item) => { marker.lineWidth = currentLineWidth(item); });
   });
 
+  el.gridToggle.addEventListener("click", () => setGridVisible(el.gridToggle.getAttribute("aria-pressed") !== "true"));
+  el.gridSize.addEventListener("change", () => setGridVisible(true));
   el.viewport.addEventListener("pointerdown", pointerDown);
   el.viewport.addEventListener("pointermove", pointerMove);
   el.viewport.addEventListener("pointerup", pointerUp);
   el.viewport.addEventListener("pointercancel", pointerCancel);
   el.viewport.addEventListener("wheel", (event) => {
+    if (event.target.closest(".zoom-controls")) return;
     if (state.loadedId) {
       event.preventDefault();
       zoomAt(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
