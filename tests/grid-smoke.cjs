@@ -25,7 +25,9 @@ const { chromium } = require('playwright');
     const checkGrid = async divisions => {
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
       assert.equal(await grid.locator('path').count(), 2);
-      const aligned = await grid.evaluate((group, n) => {
+      // The fit-to-view animation frame can replace the SVG group between Playwright calls.
+      const aligned = await page.evaluate(n => {
+        const group = document.querySelector('#overlay > #guideGrid');
         const [path, other] = group.querySelectorAll('path');
         const image = document.querySelector('#imageCanvas').getBoundingClientRect();
         const matrix = path.getScreenCTM();

@@ -6,10 +6,10 @@
   <meta name="description" content="在浏览器中为荧光显微图快速添加箭头和圆圈标记，图片仅在本机处理。">
   <title>FusionMark · 荧光与病理图标注</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=grid2">
+  <link rel="stylesheet" href="styles.css?v=counts1">
   <script src="vendor/pako.min.js" defer></script>
   <script src="vendor/UTIF.js" defer></script>
-  <script src="app.js?v=grid2" defer></script>
+  <script src="app.js?v=counts1" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -210,9 +210,14 @@
       </div>
 
       <footer class="bottom-bar">
-        <div class="image-info">
-          <strong id="currentName">尚未添加图片</strong>
-          <span id="currentMeta">标注不会修改原图</span>
+        <div class="image-summary">
+          <div id="arrowTally" role="status" aria-atomic="true" hidden>
+            本图箭头 <strong id="arrowCount">0</strong> 支
+          </div>
+          <div class="image-info">
+            <strong id="currentName">尚未添加图片</strong>
+            <span id="currentMeta">标注不会修改原图</span>
+          </div>
         </div>
         <div class="export-actions">
           <button id="copyButton" class="secondary-action" title="复制当前主屏的原分辨率标注图" disabled>复制到 PPT</button>

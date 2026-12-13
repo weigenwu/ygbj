@@ -34,6 +34,8 @@
     hint: $("#canvasHint"),
     currentName: $("#currentName"),
     currentMeta: $("#currentMeta"),
+    arrowTally: $("#arrowTally"),
+    arrowCount: $("#arrowCount"),
     sizeInput: $("#sizeInput"),
     sizeOutput: $("#sizeOutput"),
     strokeInput: $("#strokeInput"),
@@ -319,7 +321,6 @@
       el.loading.hidden = true;
       el.stage.hidden = false;
       initChannels(item);
-      el.currentMeta.textContent = `${item.width} × ${item.height} px · ${item.markers.length} 个标记`;
       requestAnimationFrame(fitToView);
       renderMarkers();
       updateControls();
@@ -644,11 +645,15 @@
       button.type = "button";
       button.className = `image-item${index === state.current ? " active" : ""}`;
       button.setAttribute("role", "listitem");
-      button.setAttribute("aria-label", `打开 ${item.name}，${item.markers.length} 个标记`);
+      const arrows = item.markers.filter(marker => marker.type === "arrow").length;
+      const circles = item.markers.length - arrows;
+      const counts = `${arrows} 支箭头，${circles} 个圆圈`;
+      const badge = [arrows && `↗ ${arrows}`, circles && `○ ${circles}`].filter(Boolean).join("  ") || "0";
+      button.setAttribute("aria-label", `打开 ${item.name}，${counts}`);
       button.innerHTML = `
         <span class="image-index">${String(index + 1).padStart(2, "0")}</span>
         <span class="image-copy"><strong></strong><small>${formatBytes(item.file.size)}</small></span>
-        <span class="marker-count" title="标记数量">${item.markers.length}</span>`;
+        <span class="marker-count" title="${counts}">${badge}</span>`;
       button.querySelector("strong").textContent = item.name;
       button.title = item.file.webkitRelativePath || item.name;
       if (item.channel) {
@@ -1199,6 +1204,8 @@
     const ready = Boolean(item?.width && state.loadedId === item.id);
     updateChannelControls(ready);
     const { arrows, selected } = ready ? arrowSelection(item) : { arrows: [] };
+    el.arrowTally.hidden = !ready;
+    if (el.arrowCount.textContent !== String(arrows.length)) el.arrowCount.textContent = arrows.length;
     el.alignArrows.disabled = arrows.length < 2 || Boolean(state.interaction);
     el.alignHint.textContent = arrows.length < 2 ? "至少画 2 支" : selected ? "按选中箭头" : "按最后一支";
     el.undo.disabled = !item?.undo.length;

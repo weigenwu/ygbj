@@ -14,7 +14,8 @@ const { chromium } = require('playwright');
       canvas.height = 480;
       return canvas.toDataURL().split(',')[1];
     });
-    await page.setInputFiles('#fileInput', { name: 'arrows.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    const file = name => ({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await page.setInputFiles('#fileInput', file('arrows.png'));
     await page.waitForFunction(() => document.querySelector('#zoomOutput').textContent === '100%');
     const { x, y } = await page.locator('#imageCanvas').boundingBox();
     const drag = async (x1, y1, x2, y2) => {
@@ -27,14 +28,20 @@ const { chromium } = require('playwright');
       Object.keys(localStorage).find(key => key.startsWith('fusionmark:v1:'))
     )));
 
+    const checkCount = async n => assert.equal(await page.textContent('#arrowCount'), String(n));
+    await checkCount(0);
     await drag(110, 100, 200, 130);
+    await checkCount(1);
     assert(await page.locator('#alignArrowsButton').isDisabled());
     await drag(75, 360, 12, 325);
+    await checkCount(2);
     await page.click('[data-color="#ffd84d"]');
     await page.locator('#strokeInput').press('End');
     await drag(480, 160, 460, 245);
+    await checkCount(3);
     await page.click('[data-tool="circle"]');
     await page.mouse.click(x + 560, y + 360);
+    await checkCount(3);
     const before = await saved();
     assert.deepEqual(before.map(m => m.type), ['arrow', 'arrow', 'arrow', 'circle']);
     assert.notEqual(before[0].lineWidth, before[2].lineWidth);
@@ -42,6 +49,7 @@ const { chromium } = require('playwright');
 
     const align = async reference => {
       await page.click('#alignArrowsButton');
+      await checkCount(3);
       const after = await saved();
       assert.equal(after.length, before.length);
       assert.deepEqual(after[3], before[3]);
@@ -65,8 +73,29 @@ const { chromium } = require('playwright');
     await page.mouse.click(x + 155, y + 115);
     const selected = await align(before[0]);
     assert(selected[1].x1 < 0, 'A tail can extend outside the image without changing the target or angle');
+    await page.click('#deleteButton');
+    await checkCount(2);
+    await page.keyboard.press('Control+z');
+    await checkCount(3);
+    await page.keyboard.press('Control+y');
+    await checkCount(2);
+
+    await page.setInputFiles('#fileInput', file('second.png'));
+    const open = async name => {
+      await page.locator('.image-item').filter({ hasText: name }).click();
+      await page.waitForSelector('#copyButton:enabled');
+    };
+    await open('second.png');
+    await checkCount(0);
+    await open('arrows.png');
+    await checkCount(2);
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#clearButton');
+    await checkCount(0);
+    await page.keyboard.press('Control+z');
+    await checkCount(2);
     assert.deepEqual(errors, []);
-    console.log('Arrow alignment passed (latest, selected, edge, undo and redo)');
+    console.log('Arrow alignment and per-image counts passed (mixed markers, delete, undo, redo, switch, clear)');
   } finally {
     await browser.close();
   }

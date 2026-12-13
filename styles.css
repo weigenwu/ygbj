@@ -227,6 +227,9 @@ button { color: inherit; }
 .marker-count {
   min-width: 21px;
   height: 21px;
+  padding-inline: 4px;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
   display: grid;
   place-items: center;
   border-radius: 6px;
@@ -705,10 +708,24 @@ button:disabled { opacity: .32; cursor: not-allowed; }
   background: #101718;
 }
 
+.image-summary { display: flex; align-items: center; min-width: 0; gap: 14px; }
+#arrowTally:not([hidden]) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  min-height: 40px;
+  border-radius: 7px;
+  background: #173528;
+  color: #c4dfd2;
+  font-size: 12px;
+}
+#arrowCount { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--accent); }
 .image-info { min-width: 0; }
 .image-info strong, .image-info span { display: block; max-width: 50vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-info strong { font-size: 12px; }
-.image-info span { margin-top: 5px; color: var(--muted); font-size: 10px; }
+.image-info span { margin-top: 5px; color: var(--muted); font-size: 10px; white-space: normal; }
 
 .export-actions { display: flex; gap: 8px; }
 .export-actions button {
@@ -799,6 +816,12 @@ button:disabled { opacity: .32; cursor: not-allowed; }
   .bottom-bar { position: static; }
 }
 
+@media (max-width: 640px), (min-width: 821px) and (max-width: 940px) {
+  .bottom-bar { align-items: stretch; flex-direction: column; gap: 8px; }
+  .export-actions { justify-content: flex-end; }
+  .image-summary { gap: 8px; }
+}
+
 @media (max-width: 520px) {
   .app-shell { grid-template-rows: auto auto; }
   .editor { grid-template-rows: auto minmax(445px, 1fr) auto; }
@@ -810,7 +833,6 @@ button:disabled { opacity: .32; cursor: not-allowed; }
   .privacy-badge { max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool-button { min-width: 47px; }
   .icon-actions #clearButton { display: none; }
-  .bottom-bar { align-items: stretch; flex-direction: column; gap: 8px; }
   .image-info strong, .image-info span { max-width: 90vw; }
   .export-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .export-actions button { padding-inline: 8px; }
