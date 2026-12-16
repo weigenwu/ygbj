@@ -6,16 +6,19 @@
   <meta name="description" content="在浏览器中为荧光显微图快速添加箭头和圆圈标记，图片仅在本机处理。">
   <title>FusionMark · 荧光与病理图标注</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=grid-strength1">
+  <link rel="stylesheet" href="styles.css?v=queue1">
   <script src="vendor/pako.min.js" defer></script>
   <script src="vendor/UTIF.js" defer></script>
-  <script src="app.js?v=grid-strength1" defer></script>
+  <script src="app.js?v=queue1" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand" aria-label="FusionMark 荧光图快速标注">
       <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
       <span><strong>FusionMark</strong><small>荧光与病理图标注</small></span>
+    </div>
+    <div id="saveWarning" role="alert" hidden>
+      <span id="saveStatus"></span><button id="retrySave" type="button">重试保存</button>
     </div>
     <div class="privacy-badge" title="所有图片只在当前浏览器中读取和处理">
       <span aria-hidden="true">●</span> 本地处理 · 图片不上传
@@ -26,8 +29,8 @@
     <aside class="sidebar" aria-label="图片列表">
       <div class="sidebar-heading">
         <div>
-          <p class="eyebrow">工作队列</p>
-          <h1>待标注图片</h1>
+          <p id="reviewProgress" class="eyebrow">工作队列</p>
+          <h1>图片列表</h1>
         </div>
         <span id="imageCount" class="count-badge">0</span>
       </div>
@@ -52,11 +55,27 @@
         <small>支持 TIFF、PNG、JPG、WebP 与剪贴板图片</small>
       </div>
 
+      <div id="queueTools" hidden>
+        <div>
+          <label title="仅在合成图之间切换，原始通道仍可用于叠加"><input id="overlayOnly" type="checkbox">仅看 OVERLAY</label>
+          <button id="exportCounts" type="button" title="导出列表中所有图片的计数表，Excel 可打开">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/>
+            </svg>计数 CSV
+          </button>
+        </div>
+        <div>
+          <button id="previousImage" type="button" title="上一张（左方括号键）" aria-keyshortcuts="[">‹ 上一张</button>
+          <label title="本图已核对。没有标记时，勾选后按零计数"><input id="reviewed" type="checkbox">已核对</label>
+          <button id="nextImage" type="button" title="下一张（右方括号键）" aria-keyshortcuts="]">下一张 ›</button>
+        </div>
+      </div>
+
       <div id="imageList" class="image-list" role="list" aria-label="已添加图片"></div>
 
       <div class="sidebar-note">
         <span aria-hidden="true">⌁</span>
-        标注会自动保存在此浏览器；原图不会被覆盖。
+        标注保存在本机浏览器，原图保持不变。
       </div>
     </aside>
 

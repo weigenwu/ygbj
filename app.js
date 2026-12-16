@@ -15,6 +15,15 @@
     dropZone: $("#dropZone"),
     imageList: $("#imageList"),
     imageCount: $("#imageCount"),
+    queueTools: $("#queueTools"),
+    overlayOnly: $("#overlayOnly"),
+    previousImage: $("#previousImage"),
+    nextImage: $("#nextImage"),
+    reviewed: $("#reviewed"),
+    reviewProgress: $("#reviewProgress"),
+    exportCounts: $("#exportCounts"),
+    saveWarning: $("#saveWarning"),
+    saveStatus: $("#saveStatus"),
     splitViewport: $("#splitViewport"),
     splitCountInput: $("#splitCountInput"),
     annotationMode: $("#annotationMode"),
@@ -66,6 +75,9 @@
 
   const state = {
     items: [],
+    queue: [],
+    unsaved: new Set(),
+    exporting: false,
     current: -1,
     loadedId: null,
     loadToken: 0,
@@ -106,8 +118,13 @@
 
   function readSavedMarkers(item) {
     try {
-      const value = JSON.parse(localStorage.getItem(storageKey(item)) || "[]");
-      return Array.isArray(value) ? value.filter(validMarker) : [];
+      const raw = localStorage.getItem(storageKey(item));
+      if (raw === null) return [];
+      const value = JSON.parse(raw);
+      if (!Array.isArray(value)) return [];
+      const markers = value.filter(validMarker);
+      item.reviewed = value.length === markers.length && localStorage.getItem(storageKey(item) + ":reviewed") === "1";
+      return markers;
     } catch {
       return [];
     }
@@ -121,12 +138,19 @@
     return numbers.every(Number.isFinite) && typeof marker.color === "string";
   }
 
-  function persist(item) {
+  function persist(item, keepReview = false) {
+    if (!keepReview) item.reviewed = false;
+    const key = storageKey(item);
     try {
-      localStorage.setItem(storageKey(item), JSON.stringify(item.markers));
+      if (!item.reviewed) localStorage.removeItem(key + ":reviewed");
+      localStorage.setItem(key, JSON.stringify(item.markers));
+      if (item.reviewed) localStorage.setItem(key + ":reviewed", "1");
+      state.unsaved.delete(item);
     } catch {
-      showToast("浏览器无法自动保存，但仍可继续标注和下载", true);
+      state.unsaved.add(item);
     }
+    el.saveWarning.hidden = !state.unsaved.size;
+    el.saveStatus.textContent = state.unsaved.size ? `${state.unsaved.size} 张图未保存，请勿刷新` : "";
   }
 
   function showToast(message, error = false) {
@@ -163,6 +187,16 @@
       if (!role || role === "overlay" || (color && color !== role)) return null;
       return { group, index: channelNames.indexOf(role.toUpperCase()) };
     }
+    // Some microscope exports use "overlay001" as the field ID even on single channels.
+    const numbered = stem.match(/^(?:(merged?)[ _.-]+)?(.*overlay\d+(?:[_-]\d+)?)[ _.-]+ch(\d+)(?:\.tiff?-\d+)?$/);
+    if (numbered) {
+      const group = prefix + numbered[2];
+      if (numbered[1]) return { group, index: -1 };
+      const role = roleFolder === "blue" ? "dapi" : roleFolder;
+      const index = inChannel ? channelNames.indexOf(role.toUpperCase()) : -1;
+      // Retain the CH identifier when the export has no mapping to a color.
+      return index >= 0 ? { group, index } : { group, index: -2, label: "CH" + numbered[3] };
+    }
     const matches = [...stem.matchAll(/(?<![a-z])(red|green|blue|dapi|overlay|merged?)(?![a-z])/g)];
     if (inChannel && !matches.length) {
       return { group: prefix + stem, index: channelNames.indexOf(roleFolder === "blue" ? "DAPI" : roleFolder.toUpperCase()) };
@@ -176,7 +210,7 @@
 
   function autoSources(item) {
     return channelNames.map((_, channel) => {
-      if (!item.channel) return "rgb";
+      if (!item.channel || item.channel.index === -2) return "rgb";
       // Leica exports can have different scale-bar labels baked into the separate files.
       if (item.channel.leica) return item.channel.available?.[channel] === false ? "none" : "rgb";
       const matches = state.items.filter(other => other.channel?.group === item.channel.group && other.channel.index === channel);
@@ -191,7 +225,7 @@
     const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
       .map((part, position) => position ? String(part).padStart(2, "0") : part)
       .join("");
-    const suffix = index ? `_${index + 1}` : "";
+    const suffix = "_" + String(now.getMilliseconds()).padStart(3, "0") + (index ? `_${index + 1}` : "");
     return new File([blob], `PPT粘贴_${stamp}${suffix}.png`, {
       type: blob.type || "image/png",
       lastModified: Date.now() + index
@@ -203,8 +237,7 @@
       showToast("剪贴板中没有图片，请先在 PowerPoint 中复制图片", true);
       return;
     }
-    addFiles(blobs.map(clipboardFile));
-    showToast(`已从剪贴板粘贴 ${blobs.length} 张图片`);
+    addFiles(blobs.map(clipboardFile), true);
   }
 
   async function pasteFromClipboard() {
@@ -225,7 +258,7 @@
     }
   }
 
-  function addFiles(fileList) {
+  function addFiles(fileList, pasted = false) {
     const existing = new Set(state.items.map((item) => item.id));
     const lut = new Map();
     for (const file of fileList) {
@@ -233,10 +266,14 @@
       if (key) lut.set(key[1] + "/" + key[2] + ":" + Number(key[3]), key[4] === "blue" ? "dapi" : key[4]);
     }
     const additions = [...fileList]
-      .filter((file) => SUPPORTED.test(file.name) && !existing.has(fileId(file)) && !/\/metadata\//i.test(file.webkitRelativePath))
+      .filter(file => {
+        if (!SUPPORTED.test(file.name) || /\/metadata\//i.test(file.webkitRelativePath) || existing.has(fileId(file))) return false;
+        existing.add(fileId(file));
+        return true;
+      })
       .map(file => ({ file, channel: channelFile(file, lut) }))
       .sort((a, b) => {
-        if (a.file.webkitRelativePath && !state.pathology) {
+        if (!state.pathology) {
           const order = Number(b.channel?.index === -1) - Number(a.channel?.index === -1);
           if (order) return order;
         }
@@ -269,13 +306,18 @@
       return;
     }
 
-    renderImageList();
-    if (state.current === -1) {
+    if (pasted) el.overlayOnly.checked = false;
+    rebuildQueue();
+    if (pasted) {
+      openItem(state.items.length - additions.length);
+      showToast(`已打开粘贴的图片，共 ${additions.length} 张`);
+    } else if (state.current === -1) {
       const group = state.items[0].channel?.group;
       const inGroup = channel => state.items.find(item => item.channel?.group === group && item.channel?.index === channel);
       const preferred = !state.pathology && group && (inGroup(-1) || inGroup(0));
       openItem(preferred ? state.items.indexOf(preferred) : 0);
     } else {
+      renderImageList();
       if (state.channels && !state.pathology && !currentItem().sources) {
         displayChannels(state.channels.mask, autoSources(currentItem()));
       }
@@ -285,7 +327,14 @@
   }
 
   async function openItem(index) {
-    if (index < 0 || index >= state.items.length || index === state.current && state.loadedId === currentItem()?.id) return;
+    if (!state.items[index] || index === state.current && state.loadedId === currentItem()?.id) return;
+    cancelInteraction();
+    if (el.overlayOnly.checked && state.items[index].channel?.index !== -1) {
+      el.overlayOnly.checked = false;
+      rebuildQueue();
+    }
+    const slot = state.compareIndices.indexOf(index);
+    if (slot >= 0) state.compareIndices[slot] = state.current;
 
     state.current = index;
     state.loadedId = null;
@@ -293,6 +342,7 @@
     state.selectedId = null;
     state.interaction = null;
     renderImageList();
+    el.imageList.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     updateControls();
 
     const item = currentItem();
@@ -328,8 +378,7 @@
       el.loading.hidden = true;
       el.stage.hidden = false;
       initChannels(item);
-      requestAnimationFrame(fitToView);
-      renderMarkers();
+      fitToView();
       updateControls();
       renderComparePanels();
     } catch (error) {
@@ -339,6 +388,7 @@
       el.stage.hidden = true;
       el.empty.hidden = false;
       el.currentMeta.textContent = "读取失败";
+      updateControls();
       showToast(error?.message || "无法读取这张图片", true);
       console.error(error);
     }
@@ -381,7 +431,10 @@
       sources: item.sources || autoSources(item),
       original: null, planes: new Map(), mask: 0, shown: 0, request: 0, busy: false
     };
-    if (!state.pathology && item.channel?.index >= 0) displayChannels(1 << item.channel.index);
+    if (!state.pathology) {
+      const mask = item.lastMask ?? (item.channel?.index >= 0 ? 1 << item.channel.index : 0);
+      if (mask) displayChannels(mask);
+    }
   }
 
   function updateChannelControls(ready) {
@@ -409,8 +462,8 @@
     el.sourceSelects.forEach((select, i) => {
       select.replaceChildren(new Option("当前图的 " + "RGB"[i] + " 分量", "rgb"), new Option("未指定", "none"));
       state.items.forEach((other, index) => {
-        const role = channelNames[other.channel?.index];
-        select.add(new Option((index + 1) + " · " + (role ? role + " · " : "") + other.name, String(index)));
+        const role = channelLabel(other);
+        select.add(new Option((index + 1) + " · " + (role ? role + " · " : "") + (other.file.webkitRelativePath || other.name), String(index)));
       });
       select.value = state.channels.sources[i];
     });
@@ -488,6 +541,7 @@
       }
       view.sources = sources;
       view.shown = mask;
+      if (!state.pathology) item.lastMask = mask;
       for (const key of view.planes.keys()) if (!sources.includes(key)) view.planes.delete(key);
       refreshCurrentComparisons();
       return true;
@@ -505,7 +559,7 @@
 
   function nextCompareIndex(slot) {
     const used = new Set([state.current, ...state.compareIndices.slice(0, slot)]);
-    for (let index = 0; index < state.items.length; index++) {
+    for (const index of state.queue) {
       if (!used.has(index)) return index;
     }
     return -1;
@@ -514,7 +568,7 @@
   function ensureCompareIndices() {
     for (let slot = 0; slot < state.splitCount - 1; slot++) {
       const index = state.compareIndices[slot];
-      if (index < 0 || index >= state.items.length) state.compareIndices[slot] = nextCompareIndex(slot);
+      if (index === -1 || index >= state.items.length) state.compareIndices[slot] = nextCompareIndex(slot);
     }
   }
 
@@ -558,13 +612,13 @@
       state.items.forEach((item, index) => {
         const option = document.createElement("option");
         option.value = index;
-        option.textContent = `${String(index + 1).padStart(2, "0")} · ${item.name}`;
+        option.textContent = `${String(index + 1).padStart(2, "0")} · ${item.file.webkitRelativePath || item.name}`;
         select.append(option);
       });
       const selectedIndex = state.compareIndices[slot];
       select.value = selectedIndex >= 0 ? String(selectedIndex) : "";
       select.addEventListener("change", () => {
-        state.compareIndices[slot] = select.value === "" ? -1 : Number(select.value);
+        state.compareIndices[slot] = select.value === "" ? -2 : Number(select.value);
         renderComparePanels();
       });
 
@@ -632,8 +686,6 @@
   async function editComparedImage(slot) {
     const target = state.compareIndices[slot];
     if (target < 0 || target === state.current || !state.items[target]) return;
-    const previous = state.current;
-    state.compareIndices[slot] = previous;
     await openItem(target);
   }
 
@@ -644,27 +696,91 @@
     });
   }
 
-  function renderImageList() {
-    el.imageCount.textContent = state.items.length;
-    el.imageList.replaceChildren();
+  function rebuildQueue() {
+    state.queue = [];
     state.items.forEach((item, index) => {
+      if (!el.overlayOnly.checked || item.channel?.index === -1) state.queue.push(index);
+    });
+    el.queueTools.hidden = !state.items.length;
+    el.overlayOnly.disabled = !state.items.some(item => item.channel?.index === -1);
+    el.imageCount.textContent = el.overlayOnly.checked ? `${state.queue.length}/${state.items.length}` : state.items.length;
+  }
+
+  function changeFilter() {
+    rebuildQueue();
+    if (!state.queue.includes(state.current)) {
+      const group = currentItem()?.channel?.group;
+      openItem(state.queue.find(index => state.items[index].channel.group === group) ?? state.queue[0]);
+    } else {
+      renderImageList();
+      updateControls();
+    }
+  }
+
+  function stepImage(delta) {
+    if (state.interaction) return;
+    const index = state.queue[state.queue.indexOf(state.current) + delta];
+    if (index !== undefined) openItem(index);
+  }
+
+  function markerCounts(item) {
+    let arrows = 0, cic = 0;
+    for (const marker of item.markers) {
+      if (marker.type === "arrow") arrows++;
+      else if (marker.cic === true) cic++;
+    }
+    return { arrows, circles: item.markers.length - arrows, cic };
+  }
+
+  function channelLabel(item) {
+    const channel = item.channel;
+    return channel ? channel.label || channelNames[channel.index] || "OVERLAY" : "";
+  }
+
+  function updateQueueRow(item, button, index) {
+    const { arrows, circles } = markerCounts(item);
+    const counts = `${arrows} 支箭头，${circles} 个圆圈`;
+    const unsaved = state.unsaved.has(item);
+    const status = unsaved ? "未保存" : reviewStatus(item);
+    button.classList.toggle("reviewed", item.reviewed);
+    button.classList.toggle("unsaved", unsaved);
+    button.setAttribute("aria-label", `打开 ${item.name}，${counts}，${status}`);
+    button.querySelector(".image-index").textContent = unsaved ? "!" : item.reviewed ? "✓" : String(index + 1).padStart(2, "0");
+    const badge = button.querySelector(".marker-count");
+    badge.title = counts + " · " + status;
+    badge.textContent = [arrows && `↗ ${arrows}`, circles && `○ ${circles}`].filter(Boolean).join("  ") || (item.reviewed ? "0" : "—");
+  }
+
+  function updateProgress() {
+    const total = state.queue.length;
+    const done = state.queue.filter(index => state.items[index].reviewed).length;
+    el.reviewProgress.textContent = total ? `已核对 ${done} / ${total}` : "工作队列";
+  }
+
+  function updateCurrentRow() {
+    const button = el.imageList.querySelector(".active");
+    if (button) updateQueueRow(currentItem(), button, state.current);
+    updateProgress();
+  }
+
+  function renderImageList() {
+    updateProgress();
+    el.imageList.replaceChildren();
+    state.queue.forEach(index => {
+      const item = state.items[index];
       const button = document.createElement("button");
       button.type = "button";
       button.className = `image-item${index === state.current ? " active" : ""}`;
       button.setAttribute("role", "listitem");
-      const arrows = item.markers.filter(marker => marker.type === "arrow").length;
-      const circles = item.markers.length - arrows;
-      const counts = `${arrows} 支箭头，${circles} 个圆圈`;
-      const badge = [arrows && `↗ ${arrows}`, circles && `○ ${circles}`].filter(Boolean).join("  ") || "0";
-      button.setAttribute("aria-label", `打开 ${item.name}，${counts}`);
       button.innerHTML = `
-        <span class="image-index">${String(index + 1).padStart(2, "0")}</span>
+        <span class="image-index"></span>
         <span class="image-copy"><strong></strong><small>${formatBytes(item.file.size)}</small></span>
-        <span class="marker-count" title="${counts}">${badge}</span>`;
+        <span class="marker-count"></span>`;
+      updateQueueRow(item, button, index);
       button.querySelector("strong").textContent = item.name;
       button.title = item.file.webkitRelativePath || item.name;
       if (item.channel) {
-        const role = channelNames[item.channel.index] || "OVERLAY";
+        const role = channelLabel(item);
         const available = item.channel.available;
         const detail = available ? ["红", "绿", "蓝"].filter((_, i) => available[i]).join(" + ") : formatBytes(item.file.size);
         button.querySelector("small").textContent = role + " · " + detail;
@@ -672,6 +788,43 @@
       button.addEventListener("click", () => openItem(index));
       el.imageList.append(button);
     });
+  }
+
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function csvCell(value) {
+    if (typeof value === "number") return String(value);
+    // Guard user-supplied filenames against spreadsheet formula interpretation.
+    const safe = /^\s*[=+@-]/.test(value) ? "'" + value : value;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  }
+
+  function exportCounts() {
+    if (!state.queue.length || state.interaction) return;
+    const rows = [["文件名", "相对路径", "图像类型", "标注状态", "箭头数", "圆圈数", "CIC圈数"]];
+    for (const index of state.queue) {
+      const item = state.items[index];
+      const { arrows, circles, cic } = markerCounts(item);
+      const status = reviewStatus(item);
+      const role = channelLabel(item);
+      const counts = item.reviewed || item.markers.length ? [arrows, circles, cic] : ["", "", ""];
+      rows.push([item.name, item.file.webkitRelativePath || item.name, role, status, ...counts]);
+    }
+    const csv = rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+    const name = el.overlayOnly.checked ? "FusionMark_OVERLAY计数.csv" : "FusionMark_全部计数.csv";
+    downloadBlob(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }), name);
+    showToast(`已导出 ${state.queue.length} 张图的计数，未标注项留空`);
+  }
+
+  function reviewStatus(item) {
+    return item.reviewed ? "已核对" : item.markers.length ? "待核对" : "未标注";
   }
 
   function formatBytes(bytes) {
@@ -986,13 +1139,13 @@
   }
 
   function pointerDown(event) {
-    if (event.target.closest(".zoom-controls")) return;
+    if (state.interaction || event.target.closest(".zoom-controls")) return;
     const item = currentItem();
     if (!item?.width || state.loadedId !== item.id || event.button > 1) return;
     el.viewport.focus({ preventScroll: true });
 
     if (event.button === 1 || state.spacePan || state.tool === "pan") {
-      state.interaction = { mode: "pan", clientX: event.clientX, clientY: event.clientY, panX: state.panX, panY: state.panY };
+      state.interaction = { mode: "pan", pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, panX: state.panX, panY: state.panY };
       el.viewport.classList.add("panning");
       el.viewport.setPointerCapture(event.pointerId);
       event.preventDefault();
@@ -1007,7 +1160,7 @@
       const marker = createMarker(state.tool, point, item);
       item.markers.push(marker);
       state.selectedId = marker.id;
-      state.interaction = { mode: "create", markerId: marker.id, type: marker.type, start: point, startClientX: event.clientX, startClientY: event.clientY, before, moved: false };
+      state.interaction = { mode: "create", pointerId: event.pointerId, markerId: marker.id, type: marker.type, start: point, startClientX: event.clientX, startClientY: event.clientY, before, moved: false };
       el.viewport.setPointerCapture(event.pointerId);
       renderMarkers();
       updateControls();
@@ -1028,6 +1181,7 @@
       state.selectedId = marker.id;
       state.interaction = {
         mode: handle || "move",
+        pointerId: event.pointerId,
         markerId: marker.id,
         start: point,
         original: { ...marker },
@@ -1044,7 +1198,7 @@
   function pointerMove(event) {
     const interaction = state.interaction;
     const item = currentItem();
-    if (!interaction || !item) return;
+    if (!interaction || !item || interaction.pointerId !== event.pointerId) return;
 
     if (interaction.mode === "pan") {
       state.panX = interaction.panX + event.clientX - interaction.clientX;
@@ -1103,36 +1257,32 @@
   function pointerUp(event) {
     const interaction = state.interaction;
     const item = currentItem();
-    if (!interaction || !item) return;
+    if (!interaction || !item || interaction.pointerId !== event.pointerId) return;
     if (el.viewport.hasPointerCapture(event.pointerId)) el.viewport.releasePointerCapture(event.pointerId);
     el.viewport.classList.remove("panning");
 
-    if (interaction.mode === "create") {
-      pushUndo(item, interaction.before);
-      const marker = item.markers.find((candidate) => candidate.id === interaction.markerId);
-      rememberTemplate(item, marker);
-      persist(item);
-      showToast(marker?.type === "arrow" ? "已添加箭头" : "已添加圆圈");
-    } else if (interaction.mode !== "pan" && interaction.changed) {
+    state.interaction = null;
+    if (interaction.mode === "pan") return;
+    if (interaction.mode === "create" || interaction.changed) {
       pushUndo(item, interaction.before);
       rememberTemplate(item, item.markers.find((marker) => marker.id === interaction.markerId));
       persist(item);
+      refreshAfterEdit();
+    } else {
+      renderMarkers();
+      updateControls();
     }
-
-    state.interaction = null;
-    renderImageList();
-    renderMarkers();
-    updateControls();
-    refreshCurrentComparisons();
   }
 
-  function pointerCancel(event) {
+  function cancelInteraction(event) {
     const item = currentItem();
-    if (!state.interaction || !item) return;
-    if (state.interaction.before) item.markers = state.interaction.before;
-    if (el.viewport.hasPointerCapture(event.pointerId)) el.viewport.releasePointerCapture(event.pointerId);
-    el.viewport.classList.remove("panning");
+    const interaction = state.interaction;
+    if (!interaction || !item || (event && event.pointerId !== interaction.pointerId)) return;
     state.interaction = null;
+    if (interaction.before) item.markers = interaction.before;
+    if (interaction.mode === "create") state.selectedId = null;
+    if (el.viewport.hasPointerCapture(interaction.pointerId)) el.viewport.releasePointerCapture(interaction.pointerId);
+    el.viewport.classList.remove("panning");
     renderMarkers();
     updateControls();
   }
@@ -1194,7 +1344,7 @@
   }
 
   function refreshAfterEdit() {
-    renderImageList();
+    updateCurrentRow();
     renderMarkers();
     updateControls();
     refreshCurrentComparisons();
@@ -1257,17 +1407,26 @@
   function updateControls() {
     const item = currentItem();
     const ready = Boolean(item?.width && state.loadedId === item.id);
+    const position = state.queue.indexOf(state.current);
+    const editing = Boolean(state.interaction && state.interaction.mode !== "pan");
+    const last = position < 0 || position >= state.queue.length - 1;
+    el.previousImage.disabled = editing || position <= 0;
+    el.nextImage.disabled = editing || last;
+    el.exportCounts.disabled = editing || !state.queue.length;
+    el.reviewed.checked = Boolean(item?.reviewed);
+    el.reviewed.disabled = !ready || editing || state.channels.busy;
     updateChannelControls(ready);
     const { arrows, selected } = ready ? arrowSelection(item) : { arrows: [] };
     el.arrowTally.hidden = !ready;
     if (el.arrowCount.textContent !== String(arrows.length)) el.arrowCount.textContent = arrows.length;
     el.alignArrows.disabled = arrows.length < 2 || Boolean(state.interaction);
     el.alignHint.textContent = arrows.length < 2 ? "至少画 2 支" : selected ? "按选中箭头" : "按最后一支";
-    el.undo.disabled = !item?.undo.length;
-    el.redo.disabled = !item?.redo.length;
-    el.delete.disabled = !(ready && state.tool === "select" && state.selectedId !== null);
-    el.clear.disabled = !item?.markers.length;
-    el.copy.disabled = el.export.disabled = el.exportNext.disabled = !ready || state.channels.busy;
+    el.undo.disabled = editing || !ready || !item.undo.length;
+    el.redo.disabled = editing || !ready || !item.redo.length;
+    el.delete.disabled = editing || !(ready && state.tool === "select" && state.selectedId !== null);
+    el.clear.disabled = editing || !ready || !item.markers.length;
+    el.copy.disabled = el.export.disabled = !ready || editing || state.channels.busy || state.exporting;
+    el.exportNext.disabled = el.export.disabled || last;
     if (ready) {
       const cicCount = item.markers.filter((marker) => marker.cic === true).length;
       el.currentMeta.textContent = `${item.width} × ${item.height} px · ${item.markers.length} 个标记`
@@ -1357,34 +1516,47 @@
 
   async function exportPng(advance = false) {
     const item = currentItem();
-    if (!item?.width || state.loadedId !== item.id || state.channels.busy) return;
+    if (!item?.width || state.loadedId !== item.id || state.channels.busy || state.exporting || state.interaction) return;
+    const token = state.loadToken;
+    const next = state.queue[state.queue.indexOf(state.current) + 1];
     const mask = state.channels.shown;
     const suffix = mask ? "_" + channelNames.filter((_, i) => mask & (1 << i)).join("-") : "";
-    el.export.disabled = true;
-    el.exportNext.disabled = true;
+    const type = item.markers.some(marker => marker.cic) || state.pathology ? "CIC标注" : "融合标注";
+    const name = `${baseName(item.name)}${suffix}_${type}.png`;
+    state.exporting = true;
+    updateControls();
 
     try {
       const blob = await pngBlob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${baseName(item.name)}${suffix}_${item.markers.some((marker) => marker.cic) || state.pathology ? "CIC标注" : "融合标注"}.png`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-      showToast(`已下载 ${link.download}`);
-      if (advance && state.current < state.items.length - 1) await openItem(state.current + 1);
+      downloadBlob(blob, name);
+      showToast(`已下载 ${name}`);
+      if (advance && token === state.loadToken && !state.interaction && next !== undefined
+          && next === state.queue[state.queue.indexOf(state.current) + 1]) await openItem(next);
     } catch (error) {
       showToast(error?.message || "下载失败", true);
     } finally {
+      state.exporting = false;
       updateControls();
     }
   }
 
   function handleKeyDown(event) {
     if (el.sourceDialog.open) return;
+    if (state.interaction) {
+      if (event.key === "Escape") cancelInteraction();
+      if (["Delete", "Backspace", "Escape", " "].includes(event.key) ||
+          ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key))) event.preventDefault();
+      return;
+    }
+    if (!event.altKey && !event.ctrlKey && !event.metaKey && ["[", "]"].includes(event.key)) {
+      event.preventDefault();
+      if (!event.repeat) stepImage(event.key === "[" ? -1 : 1);
+      return;
+    }
     const tag = event.target.tagName;
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) && !event.target.closest("#queueTools")
         && !(event.target.closest(".grid-controls") && event.key.toLowerCase() === "g")) return;
+    if (currentItem() && state.loadedId !== currentItem().id) return;
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -1397,6 +1569,7 @@
       return;
     }
     if (modifier) return;
+    if (event.code === "Space" && event.target.closest("#queueTools")) return;
     if (event.code === "Space" && !event.repeat) {
       event.preventDefault();
       state.spacePan = true;
@@ -1423,6 +1596,27 @@
     if (!ok) throw new Error("FusionMark geometry self-check failed");
   }
 
+  el.overlayOnly.addEventListener("change", changeFilter);
+  el.previousImage.addEventListener("click", () => stepImage(-1));
+  el.nextImage.addEventListener("click", () => stepImage(1));
+  el.exportCounts.addEventListener("click", exportCounts);
+  el.reviewed.addEventListener("change", () => {
+    const item = currentItem();
+    item.reviewed = el.reviewed.checked;
+    persist(item, true);
+    updateCurrentRow();
+  });
+  $("#retrySave").addEventListener("click", () => {
+    for (const item of [...state.unsaved]) persist(item, true);
+    renderImageList();
+    if (state.unsaved.size) showToast("仍无法保存，请先导出计数和标注图", true);
+  });
+  window.addEventListener("beforeunload", event => {
+    if (state.unsaved.size) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
   $("#folderButton").addEventListener("click", () => $("#folderInput").click());
   [el.fileInput, $("#folderInput")].forEach(input => input.addEventListener("change", (event) => {
     addFiles(event.target.files);
@@ -1469,6 +1663,7 @@
     showToast(state.pathology ? "病理 CIC：请放大后手动圈选，拖动一次可记住圆圈大小" : "已切换到荧光标注");
   });
   window.addEventListener("paste", (event) => {
+    if (el.sourceDialog.open) return;
     const blobs = [...(event.clipboardData?.items || [])]
       .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
       .map((item) => item.getAsFile())
@@ -1478,7 +1673,7 @@
     addClipboardImages(blobs);
   });
 
-  [el.dropZone, el.splitViewport].forEach((target) => {
+  [$(".sidebar"), el.splitViewport].forEach((target) => {
     target.addEventListener("dragover", (event) => { event.preventDefault(); el.dropZone.classList.add("dragging"); });
     target.addEventListener("dragleave", () => el.dropZone.classList.remove("dragging"));
     target.addEventListener("drop", (event) => {
@@ -1518,9 +1713,13 @@
   });
 
   el.gridToggle.addEventListener("click", () => setGridVisible(el.gridToggle.getAttribute("aria-pressed") !== "true"));
-  el.gridSize.addEventListener("change", () => setGridVisible(true));
+  el.gridSize.addEventListener("change", () => {
+    setGridVisible(true);
+    saveGridSettings();
+  });
   try {
     const saved = JSON.parse(localStorage.getItem(GRID_SETTINGS_KEY));
+    if ([6, 12, 24, 48].includes(saved?.columns)) el.gridSize.value = saved.columns;
     if (saved?.strength >= 5 && saved.strength <= 100) el.gridStrength.value = saved.strength;
     if (typeof saved?.numbers === "boolean") el.showGridNumbers.checked = saved.numbers;
   } catch { /* Keep the default when browser storage is unavailable. */ }
@@ -1532,7 +1731,7 @@
   function saveGridSettings() {
     try {
       localStorage.setItem(GRID_SETTINGS_KEY, JSON.stringify({
-        strength: el.gridStrength.valueAsNumber, numbers: el.showGridNumbers.checked
+        columns: Number(el.gridSize.value), strength: el.gridStrength.valueAsNumber, numbers: el.showGridNumbers.checked
       }));
     } catch { /* The controls still work for this session. */ }
   }
@@ -1545,10 +1744,11 @@
   el.viewport.addEventListener("pointerdown", pointerDown);
   el.viewport.addEventListener("pointermove", pointerMove);
   el.viewport.addEventListener("pointerup", pointerUp);
-  el.viewport.addEventListener("pointercancel", pointerCancel);
+  el.viewport.addEventListener("pointercancel", cancelInteraction);
+  el.viewport.addEventListener("lostpointercapture", cancelInteraction);
   el.viewport.addEventListener("wheel", (event) => {
     if (event.target.closest(".zoom-controls")) return;
-    if (state.loadedId) {
+    if (state.loadedId && !state.interaction) {
       event.preventDefault();
       zoomAt(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
     }
@@ -1568,6 +1768,11 @@
   $("#actualSizeButton").addEventListener("click", () => zoomAt(1 / state.scale));
   el.splitCountInput.addEventListener("change", () => setSplitCount(el.splitCountInput.value));
   window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("blur", () => {
+    state.spacePan = false;
+    el.viewport.classList.remove("space-pan");
+    cancelInteraction();
+  });
   window.addEventListener("keyup", (event) => {
     if (event.code === "Space") {
       state.spacePan = false;

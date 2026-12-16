@@ -159,7 +159,8 @@ const { chromium } = require('playwright');
     assert(await labels.isHidden());
     assert(!(await numberToggle.isChecked()));
     await numberToggle.check();
-    await checkNumbers(12);
+    assert.equal(await page.inputValue('#gridSize'), '24');
+    await checkNumbers(24);
     assert.deepEqual(errors, []);
     console.log('Grid passed (columns, labels, strength, reload, zoom, pan, CIC, counting, undo, PNG)');
   } finally {
